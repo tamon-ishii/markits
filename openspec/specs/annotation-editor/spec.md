@@ -25,7 +25,7 @@ The system SHALL display interactive control handles on selected annotations, en
 - **THEN** the curve updates smoothly to follow the handle position
 
 ### Requirement: Inspector Styling and Typography
-The system SHALL provide an inspector for single or multi-selected marks supporting all seven semantic styles (`primary`, `secondary`, `warning`, `danger`, `info`, `step`, `pink`), stroke width, shadow, outline, shape line/fill/corner styles, mosaic block size, text content, font family, and font size.
+The system SHALL provide an inspector for single or multi-selected marks supporting all seven semantic styles (`primary`, `secondary`, `warning`, `danger`, `info`, `step`, `pink`), stroke width, shadow, outline (`outline`, `outline_color`, `outline_width`), text background box (`box` for arrows, labels, and callouts), shape line/fill/corner styles, mosaic block size, text content, font family, and font size.
 
 #### Scenario: Bulk editing multiple selected annotations
 - **WHEN** user selects multiple marks and changes a shared property in the inspector
@@ -57,7 +57,7 @@ The system SHALL provide toggleable UI element snapping (with Alt key temporary 
 - **THEN** visual snap guides appear and the mark aligns to the UI element's bounds
 
 ### Requirement: Layer Visibility, Clipboard Marks, and Edit History
-The system SHALL provide a mark layer list supporting visibility toggles (`hidden_annotations`), copy/paste of selected marks (`Ctrl+C`/`Ctrl+V`), and an undo/redo stack (`Ctrl+Z`/`Ctrl+Y`) covering additions, moves, handle edits, style changes, and deletions.
+The system SHALL provide a mark layer list supporting drag-and-drop reordering, per-row duplicate/delete actions, Shift/Ctrl multi-select, individual and bulk visibility toggles (`hidden_annotations`), copy/paste of selected marks (`Ctrl+C`/`Ctrl+V`), and an undo/redo stack (`Ctrl+Z`/`Ctrl+Y`) covering additions, moves, handle edits, style changes, and deletions.
 
 #### Scenario: Undo an edit action
 - **WHEN** user presses Ctrl+Z (or Cmd+Z) after modifying an annotation

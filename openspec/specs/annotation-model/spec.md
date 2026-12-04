@@ -62,7 +62,7 @@ The system SHALL support the `instruction` annotation type with `action` values 
 - **THEN** validation fails with an error stating that `destination` is required
 
 ### Requirement: Visual Styling, Arrow Options, and Privacy Redaction
-The system SHALL support visual fields including scene/annotation `shadow`, `outline`, `stroke_width`, shape `line_style` (`solid`, `dashed`, `dotted`) and `fill_style` (`none`, `light`, `solid`), arrow `arrow_skin` (`classic`, `sketch`, `bold`), `arrowhead` (`filled`, `open`), `text_placement` (`middle`, `end`), `boxed`, `font_family`, `font_size`, `callout.target_box`, `badge.arrow`/`target_box`, `label.at`, `max_width`, and `mosaic.block_size` (2..=64, default 12).
+The system SHALL support visual fields including scene/annotation `shadow`, `outline`, `outline_color`, `outline_width` (0.5..=12), `stroke_width`, shape `line_style`/`fill_style`, arrow `arrow_skin`/`arrowhead`/`text_placement`, `boxed` (arrows, `label`, `callout`), `font_family`, `font_size`, `callout.target_box`, `badge.arrow`/`target_box`, `label.at`, `max_width`, and `mosaic.block_size` (2..=64, default 12).
 
 #### Scenario: Parse shadow, outline, and arrow styling fields
 - **WHEN** JSON specifies root `"shadow": false` and an `arrow` with `"arrow_skin": "sketch"`, `"text_placement": "end"`, and `"outline": true`

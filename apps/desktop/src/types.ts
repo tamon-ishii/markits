@@ -19,6 +19,9 @@ export interface BaseAnnotation {
   type: string;
   style?: SemanticStyle;
   shadow?: boolean;
+  outline?: boolean;
+  outline_color?: string;
+  outline_width?: number;
   stroke_width?: number;
   has_text?: boolean;
 }
@@ -69,6 +72,7 @@ export interface CalloutAnnotation extends BaseAnnotation {
   target: [number, number, number, number];
   text: string;
   position?: PositionHint;
+  box?: boolean;
   outline?: boolean;
   font_family?: string;
   font_size?: number;
@@ -114,6 +118,7 @@ export interface LabelAnnotation extends BaseAnnotation {
   target: [number, number, number, number];
   text: string;
   position?: PositionHint;
+  box?: boolean;
   outline?: boolean;
   font_family?: string;
   font_size?: number;
@@ -186,6 +191,9 @@ export type Annotation =
 export interface Scene {
   canvas: Canvas;
   shadow?: boolean;
+  outline?: boolean;
+  outline_color?: string;
+  outline_width?: number;
   annotations: Annotation[];
   hidden_annotations?: number[];
 }

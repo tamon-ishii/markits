@@ -339,8 +339,12 @@ pub enum Annotation {
         position: PositionHint,
         #[serde(default)]
         shadow: Option<bool>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
         #[serde(
             default,
             alias = "box",
@@ -364,6 +368,12 @@ pub enum Annotation {
         style: SemanticStyle,
         #[serde(default)]
         shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     #[serde(alias = "rounded_rect")]
     RoundedRect {
@@ -382,6 +392,12 @@ pub enum Annotation {
         style: SemanticStyle,
         #[serde(default)]
         shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     #[serde(alias = "ellipse")]
     Circle {
@@ -396,6 +412,12 @@ pub enum Annotation {
         style: SemanticStyle,
         #[serde(default)]
         shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     Label {
         target: TargetRect,
@@ -414,8 +436,22 @@ pub enum Annotation {
         position: PositionHint,
         #[serde(default)]
         shadow: Option<bool>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            alias = "box",
+            alias = "enclosure",
+            alias = "frame",
+            alias = "pill",
+            alias = "background"
+        )]
+        boxed: Option<bool>,
     },
     Callout {
         target: TargetRect,
@@ -434,8 +470,22 @@ pub enum Annotation {
         position: PositionHint,
         #[serde(default)]
         shadow: Option<bool>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            alias = "box",
+            alias = "enclosure",
+            alias = "frame",
+            alias = "pill",
+            alias = "background"
+        )]
+        boxed: Option<bool>,
     },
     Badge {
         target: TargetRect,
@@ -459,6 +509,12 @@ pub enum Annotation {
         position: PositionHint,
         #[serde(default)]
         shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
         #[serde(default)]
         arrow: Option<bool>,
     },
@@ -490,6 +546,12 @@ pub enum Annotation {
         position: PositionHint,
         #[serde(default)]
         shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     Mosaic {
         target: TargetRect,
@@ -520,8 +582,12 @@ pub enum Annotation {
         position: PositionHint,
         #[serde(default)]
         shadow: Option<bool>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     Bullseye {
         target: TargetRect,
@@ -529,11 +595,23 @@ pub enum Annotation {
         style: SemanticStyle,
         #[serde(default)]
         shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     Divider {
         target: TargetRect,
         #[serde(default)]
         style: SemanticStyle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
     },
     #[serde(
         alias = "bezier_arrow",
@@ -599,8 +677,12 @@ pub enum Annotation {
         t: Option<f64>,
         #[serde(default)]
         shadow: Option<bool>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
         #[serde(
             default,
             alias = "box",
@@ -714,8 +796,51 @@ impl Annotation {
             | Annotation::Callout { outline, .. }
             | Annotation::Pin { outline, .. }
             | Annotation::Arrow { outline, .. }
-            | Annotation::BezierArrow { outline, .. } => *outline,
-            _ => None,
+            | Annotation::BezierArrow { outline, .. }
+            | Annotation::Badge { outline, .. }
+            | Annotation::StepArrow { outline, .. }
+            | Annotation::Rect { outline, .. }
+            | Annotation::RoundedRect { outline, .. }
+            | Annotation::Circle { outline, .. }
+            | Annotation::Bullseye { outline, .. }
+            | Annotation::Divider { outline, .. } => *outline,
+            Annotation::Spotlight { .. } | Annotation::Mosaic { .. } => None,
+        }
+    }
+
+    pub fn outline_color_override(&self) -> Option<&str> {
+        match self {
+            Annotation::Label { outline_color, .. }
+            | Annotation::Callout { outline_color, .. }
+            | Annotation::Pin { outline_color, .. }
+            | Annotation::Arrow { outline_color, .. }
+            | Annotation::BezierArrow { outline_color, .. }
+            | Annotation::Badge { outline_color, .. }
+            | Annotation::StepArrow { outline_color, .. }
+            | Annotation::Rect { outline_color, .. }
+            | Annotation::RoundedRect { outline_color, .. }
+            | Annotation::Circle { outline_color, .. }
+            | Annotation::Bullseye { outline_color, .. }
+            | Annotation::Divider { outline_color, .. } => outline_color.as_deref(),
+            Annotation::Spotlight { .. } | Annotation::Mosaic { .. } => None,
+        }
+    }
+
+    pub fn outline_width_override(&self) -> Option<f64> {
+        match self {
+            Annotation::Label { outline_width, .. }
+            | Annotation::Callout { outline_width, .. }
+            | Annotation::Pin { outline_width, .. }
+            | Annotation::Arrow { outline_width, .. }
+            | Annotation::BezierArrow { outline_width, .. }
+            | Annotation::Badge { outline_width, .. }
+            | Annotation::StepArrow { outline_width, .. }
+            | Annotation::Rect { outline_width, .. }
+            | Annotation::RoundedRect { outline_width, .. }
+            | Annotation::Circle { outline_width, .. }
+            | Annotation::Bullseye { outline_width, .. }
+            | Annotation::Divider { outline_width, .. } => *outline_width,
+            Annotation::Spotlight { .. } | Annotation::Mosaic { .. } => None,
         }
     }
 
@@ -753,6 +878,12 @@ pub struct Scene {
     pub canvas: Canvas,
     #[serde(default = "default_true")]
     pub shadow: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_width: Option<f64>,
     #[serde(default)]
     pub annotations: Vec<Annotation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -784,6 +915,12 @@ impl Scene {
             return Err(MarkitsError::Validation(
                 "Canvas dimensions must be greater than zero".to_string(),
             ));
+        }
+        if let Some(color) = self.outline_color.as_deref() {
+            validate_outline_color(color, "scene.outline_color")?;
+        }
+        if let Some(width) = self.outline_width {
+            validate_outline_width(width, "scene.outline_width")?;
         }
 
         for (idx, annotation) in self.annotations.iter().enumerate() {
@@ -820,10 +957,42 @@ impl Scene {
                     )));
                 }
             }
+            if let Some(color) = annotation.outline_color_override() {
+                validate_outline_color(color, &format!("annotations[{idx}].outline_color"))?;
+            }
+            if let Some(width) = annotation.outline_width_override() {
+                validate_outline_width(width, &format!("annotations[{idx}].outline_width"))?;
+            }
         }
 
         Ok(())
     }
+}
+
+fn validate_outline_color(color: &str, field: &str) -> Result<()> {
+    let trimmed = color.trim();
+    if trimmed.is_empty() {
+        return Err(MarkitsError::Validation(format!("{field} must not be empty")));
+    }
+    let valid_hex = trimmed.starts_with('#')
+        && matches!(trimmed.len(), 4 | 5 | 7 | 9)
+        && trimmed[1..].chars().all(|c| c.is_ascii_hexdigit());
+    let valid_named = trimmed.chars().all(|c| c.is_ascii_alphabetic());
+    if !valid_hex && !valid_named {
+        return Err(MarkitsError::Validation(format!(
+            "{field} must be a valid hex color (e.g. #ffffff) or CSS color name"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_outline_width(width: f64, field: &str) -> Result<()> {
+    if !width.is_finite() || !(0.5..=12.0).contains(&width) {
+        return Err(MarkitsError::Validation(format!(
+            "{field} must be a finite number between 0.5 and 12"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1098,5 +1267,37 @@ mod tests {
         } else {
             panic!("Expected Arrow");
         }
+    }
+
+    #[test]
+    fn test_scene_and_annotation_outline_fields_and_validation() {
+        let json = r##"{
+            "canvas": {"width": 600, "height": 400},
+            "outline": true,
+            "outline_color": "#111827",
+            "outline_width": 3.0,
+            "annotations": [
+                {"type": "rect", "target": [10, 20, 100, 50], "outline": true, "outline_color": "#ffff00", "outline_width": 2.5},
+                {"type": "badge", "target": [150, 20, 40, 40], "step": 1, "outline": false},
+                {"type": "label", "target": [220, 20, 80, 30], "text": "Unboxed", "box": false, "outline": true},
+                {"type": "callout", "target": [320, 20, 80, 30], "text": "Note", "boxed": false, "outline_color": "black"}
+            ]
+        }"##;
+        let scene = Scene::from_json(json).unwrap();
+        assert_eq!(scene.outline, Some(true));
+        assert_eq!(scene.outline_color.as_deref(), Some("#111827"));
+        assert_eq!(scene.outline_width, Some(3.0));
+        assert_eq!(scene.annotations[0].outline_override(), Some(true));
+        assert_eq!(scene.annotations[0].outline_color_override(), Some("#ffff00"));
+        assert_eq!(scene.annotations[0].outline_width_override(), Some(2.5));
+        assert_eq!(scene.annotations[1].outline_override(), Some(false));
+        assert!(matches!(&scene.annotations[2], Annotation::Label { boxed: Some(false), .. }));
+        assert!(matches!(&scene.annotations[3], Annotation::Callout { boxed: Some(false), .. }));
+
+        let bad_width = r#"{"canvas":{"width":400,"height":300},"outline_width":0.1,"annotations":[]}"#;
+        assert!(Scene::from_json(bad_width).is_err());
+
+        let bad_color = r#"{"canvas":{"width":400,"height":300},"annotations":[{"type":"rect","target":[10,10,50,50],"outline_color":"\" onclick=\"x"}]}"#;
+        assert!(Scene::from_json(bad_color).is_err());
     }
 }

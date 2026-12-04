@@ -39,7 +39,7 @@ The system SHALL render `arrow` and `bezier-arrow` marks according to `arrow_ski
 - **THEN** output renders a dashed shaft path and an unfilled stroked arrowhead path
 
 ### Requirement: Text, Label, Callout, and Badge Rendering
-The system SHALL render `label`, `callout` (with pointer arrow and optional target box), `badge` (with optional target box), and `step-arrow` elements with multiline `<tspan>` support and per-annotation `font_family` / `font_size` overrides. When `outline` is enabled, boxed pills SHALL use a white border (`#ffffff`) and unboxed arrow text SHALL use a white halo (`stroke="#ffffff" stroke-width="1.8" paint-order="stroke fill"`).
+The system SHALL render `label`, `callout`, `badge`, and `step-arrow` elements with multiline `<tspan>` support and per-annotation `font_family` / `font_size` overrides. When `outline` is enabled, boxed pills and badge/pin circles SHALL use `outline_color` (default `#ffffff`) and `outline_width`, unboxed text SHALL use `paint-order="stroke fill"` with `outline_color` and `outline_width`, and outlined shapes/arrows SHALL render a behind-stroke vector halo.
 
 #### Scenario: Render callout with multiline text and pointer
 - **WHEN** a `callout` annotation wraps across multiple lines

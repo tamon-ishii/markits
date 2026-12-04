@@ -170,6 +170,10 @@ fn instruction_parts(
             "position",
             "max_width",
             "outline",
+            "outline_color",
+            "outline_width",
+            "box",
+            "boxed",
             "shadow",
             "font_family",
             "font_size",
@@ -253,6 +257,15 @@ fn instruction_parts(
     if let Some(outline) = object.get("outline") {
         callout["outline"] = outline.clone();
     }
+    if let Some(outline_color) = object.get("outline_color") {
+        callout["outline_color"] = outline_color.clone();
+    }
+    if let Some(outline_width) = object.get("outline_width") {
+        callout["outline_width"] = outline_width.clone();
+    }
+    if let Some(boxed) = object.get("boxed").or_else(|| object.get("box")) {
+        callout["boxed"] = boxed.clone();
+    }
     if let Some(shadow) = object.get("shadow") {
         callout["shadow"] = shadow.clone();
     }
@@ -276,6 +289,9 @@ pub fn prepare(json_str: &str) -> Result<PreparedInput> {
         if ![
             "canvas",
             "shadow",
+            "outline",
+            "outline_color",
+            "outline_width",
             "annotations",
             "hidden_annotations",
             "targets",

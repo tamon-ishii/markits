@@ -186,6 +186,15 @@
               },
               "shadow": {
                 "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -250,6 +259,18 @@
               "stroke_width": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -323,6 +344,18 @@
               "stroke_width": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -388,6 +421,18 @@
               "stroke_width": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -472,6 +517,33 @@
                 },
                 "minItems": 2,
                 "maxItems": 2
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              },
+              "boxed": {
+                "type": "boolean"
+              },
+              "box": {
+                "type": "boolean"
+              },
+              "enclosure": {
+                "type": "boolean"
+              },
+              "frame": {
+                "type": "boolean"
+              },
+              "pill": {
+                "type": "boolean"
+              },
+              "background": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -553,6 +625,33 @@
               "target_box": {
                 "type": "boolean",
                 "default": true
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              },
+              "boxed": {
+                "type": "boolean"
+              },
+              "box": {
+                "type": "boolean"
+              },
+              "enclosure": {
+                "type": "boolean"
+              },
+              "frame": {
+                "type": "boolean"
+              },
+              "pill": {
+                "type": "boolean"
+              },
+              "background": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -650,6 +749,18 @@
               "stroke_width": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -727,6 +838,18 @@
               "stroke_width": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -888,6 +1011,15 @@
               },
               "outline": {
                 "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -931,6 +1063,18 @@
               },
               "shadow": {
                 "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -971,6 +1115,18 @@
                   "step",
                   "pink"
                 ]
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -1113,6 +1269,15 @@
                   "end"
                 ],
                 "description": "Alias for text_placement ('middle' or 'end' at the tail)"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
               }
             },
             "required": [
@@ -1211,6 +1376,21 @@
                     "minLength": 1
                   }
                 ]
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              },
+              "box": {
+                "type": "boolean"
+              },
+              "boxed": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -1245,6 +1425,18 @@
           }
         ]
       }
+    },
+    "outline": {
+      "type": "boolean"
+    },
+    "outline_color": {
+      "type": "string",
+      "minLength": 1
+    },
+    "outline_width": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 12
     }
   },
   "required": [
