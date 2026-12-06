@@ -646,6 +646,19 @@ pub fn force_raise_window(window: &tauri::WebviewWindow) {
     }
     let _ = window.set_focus();
 
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        };
+        unsafe {
+            let raw = hwnd.0 as windows_sys::Win32::Foundation::HWND;
+            ShowWindow(raw, if was_minimized { SW_RESTORE } else { SW_SHOW });
+            BringWindowToTop(raw);
+            SetForegroundWindow(raw);
+        }
+    }
+
     crate::ui_elements::activate_x11_window(Some("Markits ver"));
 }
 
