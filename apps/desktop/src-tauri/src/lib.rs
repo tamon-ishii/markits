@@ -9,6 +9,7 @@ pub mod playback;
 mod i18n;
 pub mod playback_trace;
 mod cursor_capture;
+mod single_instance;
 
 use std::sync::{Mutex, atomic::AtomicU64};
 use tauri::{
@@ -382,8 +383,30 @@ pub fn run() {
     let capture_requested = args.iter().any(|arg| arg == "--capture");
     let manual_studio = launch_session(&args);
     let startup_capture = args.iter().any(|arg| arg == "--capture") && manual_studio.is_none();
-    let background = capture_requested || manual_studio.as_ref().is_some_and(|session| session.recapture)
+    let background = capture_requested
+        || manual_studio.as_ref().is_some_and(|session| session.recapture)
         || (args.iter().any(|arg| arg == "--background") && manual_studio.is_none());
+    let single_instance_guard = if manual_studio.is_none() {
+        let action = single_instance::LaunchAction::from_flags(capture_requested, background);
+        match single_instance::acquire(action) {
+            single_instance::AcquireResult::Primary(guard) => Some(std::sync::Arc::new(guard)),
+            single_instance::AcquireResult::SecondaryHandled => return,
+        }
+    } else {
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none()
+            && single_instance::is_primary_running()
+        {
+            let isolated = std::env::temp_dir()
+                .join(format!("markits-manual-studio-webview2-{}", std::process::id()));
+            // SAFETY: invoked on the main thread before Tauri or any worker threads spawn.
+            unsafe {
+                std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", isolated);
+            }
+        }
+        None
+    };
+    let setup_single_instance = single_instance_guard.clone();
     tauri::Builder::default()
         .manage(StartupCapture(std::sync::atomic::AtomicBool::new(startup_capture)))
         .manage(recording::RecordingState::default())
@@ -571,6 +594,18 @@ pub fn run() {
 
             let _ = register_capture_shortcuts(app.handle());
 
+            if let Some(guard) = setup_single_instance.as_ref() {
+                let handle = app.handle().clone();
+                guard.attach(move |action| {
+                    let app_handle = handle.clone();
+                    let _ = handle.run_on_main_thread(move || match action {
+                        single_instance::LaunchAction::ShowEditor => show_editor(&app_handle),
+                        single_instance::LaunchAction::TriggerCapture => trigger_capture(&app_handle),
+                        single_instance::LaunchAction::KeepBackground => {}
+                    });
+                });
+            }
+
             // Login startup stays in the tray; ordinary launches open the editor.
             if !background && let Some(window) = app.get_webview_window("main") {
                 commands::force_raise_window(&window);
@@ -580,7 +615,8 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
+        .run(move |app, event| {
+            let _keep_single_instance_alive = &single_instance_guard;
             if matches!(event, tauri::RunEvent::Exit) { recording::shutdown(app); }
         });
 }

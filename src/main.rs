@@ -612,13 +612,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "position",
                         "shadow",
                         "outline",
+                        "outline_color",
+                        "outline_width",
+                        "box",
+                        "boxed",
                         "stroke_width",
                         "line_style",
                         "arrowhead",
                         "arrow_skin",
+                        "font_family",
+                        "font_size",
                     ] {
                         let supported = match key {
-                            "position" => matches!(
+                            "position" | "font_family" | "font_size" => matches!(
                                 mark_type.as_str(),
                                 "arrow"
                                     | "bezier-arrow"
@@ -628,11 +634,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     | "badge"
                                     | "step-arrow"
                             ),
-                            "shadow" => !matches!(mark_type.as_str(), "spotlight" | "divider"),
-                            "outline" => matches!(
-                                mark_type.as_str(),
-                                "arrow" | "bezier-arrow" | "callout" | "pin" | "label"
-                            ),
+                            "shadow" => !matches!(mark_type.as_str(), "spotlight" | "divider" | "mosaic"),
+                            "outline" | "outline_color" | "outline_width" => {
+                                !matches!(mark_type.as_str(), "spotlight" | "mosaic")
+                            }
+                            "box" | "boxed" => {
+                                matches!(mark_type.as_str(), "arrow" | "bezier-arrow" | "callout" | "label")
+                            }
                             "stroke_width" => matches!(
                                 mark_type.as_str(),
                                 "arrow"

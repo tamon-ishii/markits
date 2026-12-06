@@ -239,7 +239,13 @@
           <div class="output-size-hint">UIスナップした対象はUI名で記録します。再現時は新しい画像のUI情報を指定してください。</div>
         </div>
         <div class="layer-section">
-          <div class="panel-title layer-title">マーク一覧 <span id="layer-count">0</span></div>
+          <div class="panel-title layer-title">
+            <span>マーク一覧 <span id="layer-count">0</span></span>
+            <span class="layer-bulk-actions">
+              <button type="button" id="btn-layers-toggle-selected" class="layer-action" title="選択中を表示/非表示" disabled>◐</button>
+              <button type="button" id="btn-layers-toggle-all" class="layer-action" title="すべて表示/非表示" disabled>◉</button>
+            </span>
+          </div>
           <div id="layer-list" class="layer-list"><div class="layer-empty">マークはまだありません</div></div>
         </div>
         <div class="panel-title">プロパティ</div>

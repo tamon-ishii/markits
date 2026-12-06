@@ -459,6 +459,7 @@ pub enum ResolvedAnnotation {
         start: Point,
         end: Point,
         text: Option<String>,
+        font_family: Option<String>,
         font_size: f64,
         style: SemanticStyle,
         shadow: bool,
@@ -468,6 +469,9 @@ pub enum ResolvedAnnotation {
         arrow_skin: ArrowSkin,
         boxed: bool,
         outline: bool,
+        shape_outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
         text_placement: ArrowTextPlacement,
     },
     Rect {
@@ -476,6 +480,9 @@ pub enum ResolvedAnnotation {
         rect: TargetRect,
         style: SemanticStyle,
         shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
         stroke_width: Option<f64>,
     },
     RoundedRect {
@@ -486,6 +493,9 @@ pub enum ResolvedAnnotation {
         ry: f64,
         style: SemanticStyle,
         shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
         stroke_width: Option<f64>,
     },
     Circle {
@@ -497,24 +507,37 @@ pub enum ResolvedAnnotation {
         ry: f64,
         style: SemanticStyle,
         shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
         stroke_width: Option<f64>,
     },
     Label {
         box_rect: TargetRect,
         text: String,
+        font_family: Option<String>,
+        font_size: f64,
         style: SemanticStyle,
         shadow: bool,
+        boxed: bool,
         outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
     },
     Callout {
         target_box: Option<TargetRect>,
         box_rect: TargetRect,
         text: String,
+        font_family: Option<String>,
+        font_size: f64,
         arrow_start: Point,
         arrow_end: Point,
         style: SemanticStyle,
         shadow: bool,
+        boxed: bool,
         outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
     },
     Badge {
         center: Point,
@@ -522,18 +545,28 @@ pub enum ResolvedAnnotation {
         stroke_width: Option<f64>,
         radius: f64,
         label: String,
+        font_family: Option<String>,
+        font_size: f64,
         style: SemanticStyle,
         shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
     },
     StepArrow {
         target_box: Option<TargetRect>,
         center: Point,
         radius: f64,
         label: String,
+        font_family: Option<String>,
+        font_size: f64,
         arrow_start: Point,
         arrow_end: Point,
         style: SemanticStyle,
         shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
         stroke_width: Option<f64>,
     },
     Mosaic {
@@ -549,10 +582,14 @@ pub enum ResolvedAnnotation {
         tip: Point,
         icon: Option<String>,
         text: Option<String>,
+        font_family: Option<String>,
+        font_size: f64,
         text_rect: Option<TargetRect>,
         style: SemanticStyle,
         shadow: bool,
         outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
     },
     Bullseye {
         center: Point,
@@ -561,23 +598,33 @@ pub enum ResolvedAnnotation {
         dot_radius: f64,
         style: SemanticStyle,
         shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
     },
     Divider {
         start: Point,
         end: Point,
         style: SemanticStyle,
         stroke_width: f64,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
     },
     BezierArrow {
         start: Point,
         control: Point,
         end: Point,
         text: Option<String>,
+        font_family: Option<String>,
         font_size: f64,
         text_rect: Option<TargetRect>,
         style: SemanticStyle,
         shadow: bool,
         outline: bool,
+        shape_outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
         boxed: bool,
         stroke_width: Option<f64>,
         line_style: LineStyle,
@@ -719,7 +766,15 @@ impl LayoutEngine {
 
         for ann in &scene.annotations {
             let shadow = ann.shadow_override().unwrap_or(scene.shadow);
-            let outline = ann.outline_override().unwrap_or(true);
+            let outline = ann.outline_override().or(scene.outline).unwrap_or(true);
+            let shape_outline = ann.outline_override().or(scene.outline).unwrap_or(false);
+            let outline_color = ann
+                .outline_color_override()
+                .or(scene.outline_color.as_deref())
+                .unwrap_or("#ffffff")
+                .trim()
+                .to_string();
+            let outline_width = ann.outline_width_override().or(scene.outline_width);
 
             match ann {
                 Annotation::Rect { target, style, stroke_width, line_style, fill_style, .. } => {
@@ -729,6 +784,9 @@ impl LayoutEngine {
                         rect: *target,
                         style: *style,
                         shadow,
+                        outline: shape_outline,
+                        outline_color,
+                        outline_width,
                         stroke_width: *stroke_width,
                     });
                     occupied_rects.push(*target);
@@ -752,6 +810,9 @@ impl LayoutEngine {
                         ry: ry_val,
                         style: *style,
                         shadow,
+                        outline: shape_outline,
+                        outline_color,
+                        outline_width,
                         stroke_width: *stroke_width,
                     });
                     occupied_rects.push(*target);
@@ -766,6 +827,9 @@ impl LayoutEngine {
                         ry: target.height / 2.0,
                         style: *style,
                         shadow,
+                        outline: shape_outline,
+                        outline_color,
+                        outline_width,
                         stroke_width: *stroke_width,
                     });
                     occupied_rects.push(*target);
@@ -784,13 +848,17 @@ impl LayoutEngine {
                     target,
                     at,
                     text,
+                    font_family,
+                    font_size,
                     max_width,
                     style,
                     position,
+                    boxed,
                     ..
                 } => {
-                    let wrapped = wrap_text(text, self.font_size, max_width.unwrap_or((scene.canvas.width as f64 * 0.55).min(320.0)));
-                    let dim = estimate_text_dimensions(&wrapped, self.font_size);
+                    let resolved_font_size = font_size.unwrap_or(self.font_size);
+                    let wrapped = wrap_text(text, resolved_font_size, max_width.unwrap_or((scene.canvas.width as f64 * 0.55).min(320.0)));
+                    let dim = estimate_text_dimensions(&wrapped, resolved_font_size);
                     let candidates = generate_candidates(target, dim, self.callout_offset);
                     let best = select_best_candidate(
                         &candidates,
@@ -804,22 +872,31 @@ impl LayoutEngine {
                     resolved.push(ResolvedAnnotation::Label {
                         box_rect,
                         text: wrapped,
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
                         style: *style,
                         shadow,
+                        boxed: boxed.unwrap_or(true),
                         outline,
+                        outline_color,
+                        outline_width,
                     });
                 }
                 Annotation::Callout {
                     target,
                     target_box,
                     text,
+                    font_family,
+                    font_size,
                     max_width,
                     style,
                     position,
+                    boxed,
                     ..
                 } => {
-                    let wrapped = wrap_text(text, self.font_size, max_width.unwrap_or((scene.canvas.width as f64 * 0.55).min(320.0)));
-                    let dim = estimate_text_dimensions(&wrapped, self.font_size);
+                    let resolved_font_size = font_size.unwrap_or(self.font_size);
+                    let wrapped = wrap_text(text, resolved_font_size, max_width.unwrap_or((scene.canvas.width as f64 * 0.55).min(320.0)));
+                    let dim = estimate_text_dimensions(&wrapped, resolved_font_size);
                     let best = select_callout_candidate(
                         target,
                         dim,
@@ -837,11 +914,16 @@ impl LayoutEngine {
                         target_box: target_box.then_some(*target),
                         box_rect: best.rect,
                         text: wrapped,
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
                         arrow_start,
                         arrow_end,
                         style: *style,
                         shadow,
+                        boxed: boxed.unwrap_or(true),
                         outline,
+                        outline_color,
+                        outline_width,
                     });
                 }
                 Annotation::Badge {
@@ -850,11 +932,14 @@ impl LayoutEngine {
                     stroke_width,
                     step,
                     text,
+                    font_family,
+                    font_size,
                     style,
                     position,
                     arrow,
                     ..
                 } => {
+                    let resolved_font_size = font_size.unwrap_or(self.font_size * 0.9);
                     let badge_label = if let Some(s) = step {
                         s.to_string()
                     } else if let Some(t) = text {
@@ -890,10 +975,15 @@ impl LayoutEngine {
                             center,
                             radius: self.badge_radius,
                             label: badge_label,
+                            font_family: font_family.clone(),
+                            font_size: resolved_font_size,
                             arrow_start,
                             arrow_end,
                             style: *style,
                             shadow,
+                            outline,
+                            outline_color,
+                            outline_width,
                             stroke_width: *stroke_width,
                         });
                     } else {
@@ -913,8 +1003,13 @@ impl LayoutEngine {
                             stroke_width: *stroke_width,
                             radius: self.badge_radius,
                             label: badge_label,
+                            font_family: font_family.clone(),
+                            font_size: resolved_font_size,
                             style: *style,
                             shadow,
+                            outline,
+                            outline_color,
+                            outline_width,
                         });
                     }
                 }
@@ -923,10 +1018,13 @@ impl LayoutEngine {
                     stroke_width,
                     step,
                     text,
+                    font_family,
+                    font_size,
                     style,
                     position,
                     ..
                 } => {
+                    let resolved_font_size = font_size.unwrap_or(self.font_size * 0.9);
                     let badge_label = if let Some(s) = step {
                         s.to_string()
                     } else if let Some(t) = text {
@@ -957,14 +1055,19 @@ impl LayoutEngine {
                     );
                     occupied_rects.push(best.rect);
                     resolved.push(ResolvedAnnotation::StepArrow {
-                            target_box: None,
+                        target_box: None,
                         center,
                         radius: self.badge_radius,
                         label: badge_label,
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
                         arrow_start,
                         arrow_end,
                         style: *style,
                         shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
                         stroke_width: *stroke_width,
                     });
                 }
@@ -978,30 +1081,35 @@ impl LayoutEngine {
                     arrow_skin,
                     step,
                     text,
+                    font_family,
                     font_size,
                     text_placement,
                     style,
                     position,
                     boxed,
-                    outline,
                     ..
                 } => {
                     let arrow_boxed = boxed.unwrap_or(true);
-                    let arrow_outline = outline.unwrap_or(true);
+                    let arrow_outline = outline;
                     let placement = text_placement.unwrap_or_default();
                     if let (Some(s), Some(e)) = (explicit_start, explicit_end) {
                         let arrow_start = Point::new(s.x, s.y);
                         let arrow_end = Point::new(e.x, e.y);
                         if let Some(s_num) = step {
                             resolved.push(ResolvedAnnotation::StepArrow {
-                            target_box: None,
+                                target_box: None,
                                 center: arrow_start,
                                 radius: self.badge_radius,
                                 label: s_num.to_string(),
+                                font_family: font_family.clone(),
+                                font_size: font_size.unwrap_or(self.font_size * 0.9),
                                 arrow_start,
                                 arrow_end,
                                 style: *style,
                                 shadow,
+                                outline,
+                                outline_color,
+                                outline_width,
                                 stroke_width: *stroke_width,
                             });
                         } else {
@@ -1009,6 +1117,7 @@ impl LayoutEngine {
                                 start: arrow_start,
                                 end: arrow_end,
                                 text: text.clone(),
+                                font_family: font_family.clone(),
                                 font_size: font_size.unwrap_or(self.font_size),
                                 style: *style,
                                 shadow,
@@ -1018,6 +1127,9 @@ impl LayoutEngine {
                                 arrow_skin: *arrow_skin,
                                 boxed: arrow_boxed,
                                 outline: arrow_outline,
+                                shape_outline,
+                                outline_color,
+                                outline_width,
                                 text_placement: placement,
                             });
                         }
@@ -1053,14 +1165,19 @@ impl LayoutEngine {
                             );
                             occupied_rects.push(best.rect);
                             resolved.push(ResolvedAnnotation::StepArrow {
-                            target_box: None,
+                                target_box: None,
                                 center,
                                 radius: self.badge_radius,
                                 label: badge_label,
+                                font_family: font_family.clone(),
+                                font_size: font_size.unwrap_or(self.font_size * 0.9),
                                 arrow_start,
                                 arrow_end,
                                 style: *style,
                                 shadow,
+                                outline,
+                                outline_color,
+                                outline_width,
                                 stroke_width: *stroke_width,
                             });
                         } else {
@@ -1078,6 +1195,7 @@ impl LayoutEngine {
                                 start,
                                 end,
                                 text: text.clone(),
+                                font_family: font_family.clone(),
                                 font_size: font_size.unwrap_or(self.font_size),
                                 style: *style,
                                 shadow,
@@ -1087,6 +1205,9 @@ impl LayoutEngine {
                                 arrow_skin: *arrow_skin,
                                 boxed: arrow_boxed,
                                 outline: arrow_outline,
+                                shape_outline,
+                                outline_color,
+                                outline_width,
                                 text_placement: placement,
                             });
                         }
@@ -1096,10 +1217,13 @@ impl LayoutEngine {
                     target,
                     icon,
                     text,
+                    font_family,
+                    font_size,
                     style,
                     position,
                     ..
                 } => {
+                    let resolved_font_size = font_size.unwrap_or(self.font_size);
                     let r = self.pin_head_radius;
                     let tip_offset = 6.0;
 
@@ -1124,7 +1248,7 @@ impl LayoutEngine {
                     };
 
                     let text_rect = if let Some(txt) = text {
-                        let text_dim = estimate_text_dimensions(txt, self.font_size);
+                        let text_dim = estimate_text_dimensions(txt, resolved_font_size);
                         let pill_x = if head_center.x + r + text_dim.width > scene.canvas.width as f64 {
                             head_center.x - r - 4.0 - text_dim.width
                         } else {
@@ -1142,10 +1266,14 @@ impl LayoutEngine {
                         tip,
                         icon: icon.clone(),
                         text: text.clone(),
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
                         text_rect,
                         style: *style,
                         shadow,
                         outline,
+                        outline_color,
+                        outline_width,
                     });
                 }
                 Annotation::Bullseye { target, style, .. } => {
@@ -1161,9 +1289,12 @@ impl LayoutEngine {
                         dot_radius,
                         style: *style,
                         shadow,
+                        outline: shape_outline,
+                        outline_color,
+                        outline_width,
                     });
                 }
-                Annotation::Divider { target, style } => {
+                Annotation::Divider { target, style, .. } => {
                     let start;
                     let end;
                     let stroke_width;
@@ -1182,6 +1313,9 @@ impl LayoutEngine {
                         end,
                         style: *style,
                         stroke_width,
+                        outline: shape_outline,
+                        outline_color,
+                        outline_width,
                     });
                 }
                 Annotation::BezierArrow {
@@ -1190,6 +1324,7 @@ impl LayoutEngine {
                     control,
                     end,
                     text,
+                    font_family,
                     font_size,
                     text_placement,
                     stroke_width,
@@ -1365,11 +1500,15 @@ impl LayoutEngine {
                         control: c,
                         end: e,
                         text: text_val,
+                        font_family: font_family.clone(),
                         font_size: font_size.unwrap_or(self.font_size),
                         text_rect,
                         style: *style,
                         shadow,
                         outline,
+                        shape_outline,
+                        outline_color,
+                        outline_width,
                         boxed: is_boxed,
                         stroke_width: *stroke_width,
                         line_style: *line_style,
@@ -1522,20 +1661,30 @@ mod tests {
         let scene = Scene {
             canvas: Canvas { width: 1000, height: 1000 },
             shadow: true,
+            outline: None,
+            outline_color: None,
+            outline_width: None,
             annotations: vec![
                 Annotation::Pin {
                     target: TargetRect::new(200.0, 200.0, 40.0, 40.0),
                     icon: Some("♡".to_string()),
                     text: Some("Like".to_string()),
+                    font_family: None,
+                    font_size: None,
                     style: SemanticStyle::Pink,
                     position: PositionHint::Top,
                     shadow: None,
                     outline: None,
+                    outline_color: None,
+                    outline_width: None,
                 },
                 Annotation::Bullseye {
                     target: TargetRect::new(500.0, 500.0, 60.0, 60.0),
                     style: SemanticStyle::Primary,
                     shadow: Some(false),
+                    outline: None,
+                    outline_color: None,
+                    outline_width: None,
                 },
             ],
             hidden_annotations: vec![],
@@ -1571,6 +1720,9 @@ mod tests {
         let scene = Scene {
             canvas: Canvas { width: 1000, height: 800 },
             shadow: true,
+            outline: None,
+            outline_color: None,
+            outline_width: None,
             annotations: vec![
                 Annotation::BezierArrow {
                     target: None,
@@ -1582,6 +1734,7 @@ mod tests {
                     arrowhead: ArrowheadStyle::Filled,
                     arrow_skin: ArrowSkin::Classic,
                     text: Some("Midpoint Text".to_string()),
+                    font_family: None,
                     font_size: None,
                     style: SemanticStyle::Primary,
                     position: PositionHint::Center,
@@ -1589,6 +1742,8 @@ mod tests {
                     t: None,
                     shadow: Some(true),
                     outline: Some(true),
+                    outline_color: None,
+                    outline_width: None,
                     boxed: Some(false),
                     text_placement: None,
                 },
@@ -1602,6 +1757,7 @@ mod tests {
                     arrowhead: ArrowheadStyle::Filled,
                     arrow_skin: ArrowSkin::Classic,
                     text: Some("Offset Text".to_string()),
+                    font_family: None,
                     font_size: None,
                     style: SemanticStyle::Primary,
                     position: PositionHint::Top,
@@ -1609,6 +1765,8 @@ mod tests {
                     t: Some(0.5),
                     shadow: Some(false),
                     outline: Some(true),
+                    outline_color: None,
+                    outline_width: None,
                     boxed: Some(true),
                     text_placement: None,
                 },

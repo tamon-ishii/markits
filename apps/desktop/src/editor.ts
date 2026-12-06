@@ -2,6 +2,7 @@ import { t } from './i18n.ts';
 import { Annotation, BezierArrowAnnotation, ArrowAnnotation, Scene, SemanticStyle, PositionHint, DetectedUiElement } from './types.ts';
 import { encodeAnnotations, decodeAnnotations, offsetAnnotations } from './annotation-clipboard.ts';
 import { importAnnotations } from './annotation-import.ts';
+import { offsetAnnotation, reorderLayerState, selectLayerRange, toggleBulkVisibility } from './layer-ops.ts';
 
 const STYLE_LABELS: Record<SemanticStyle, string> = {
   primary: t('標準'), secondary: t('補助'), warning: t('注意'), danger: t('危険'),
@@ -192,20 +193,41 @@ export class AnnotationEditor {
     viewportResizeObserver.observe(this.viewportEl, { box: 'border-box' });
 
     this.bindEvents();
+    this.bindLayerPanelEvents();
+  }
+
+  private layerSelectionAnchor: number | null = null;
+  private draggingLayerIndex: number | null = null;
+
+  private bindLayerPanelEvents(): void {
     this.layerListEl.addEventListener('click', (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-layer-action]');
       if (!button) return;
       const index = Number(button.dataset.layerIndex);
       if (!Number.isInteger(index) || index < 0 || index >= this.scene.annotations.length) return;
       switch (button.dataset.layerAction) {
-        case 'select':
+        case 'select': {
           this.setTool('select');
-          if ((event as MouseEvent).shiftKey) this.toggleSelection(index); else this.selectedIndex = index;
+          const mouse = event as MouseEvent;
+          const next = selectLayerRange([...this.selection], this.layerSelectionAnchor, index, {
+            shiftKey: mouse.shiftKey,
+            ctrlKey: mouse.ctrlKey,
+            metaKey: mouse.metaKey,
+          });
+          this.layerSelectionAnchor = next.anchor;
+          this.selectMany(next.selection);
           this.updateHandles();
           this.updateInspector();
           break;
+        }
         case 'visibility':
           this.toggleLayerVisibility(index);
+          break;
+        case 'duplicate':
+          this.duplicateLayer(index);
+          break;
+        case 'delete':
+          this.removeAnnotation(index);
           break;
         case 'up':
           this.moveLayer(index, 1);
@@ -214,6 +236,61 @@ export class AnnotationEditor {
           this.moveLayer(index, -1);
           break;
       }
+    });
+
+    this.layerListEl.addEventListener('dragstart', (event) => {
+      const row = (event.target as HTMLElement).closest<HTMLElement>('.layer-row[data-layer-index]');
+      if (!row) return;
+      const index = Number(row.dataset.layerIndex);
+      if (!Number.isInteger(index)) return;
+      this.draggingLayerIndex = index;
+      row.classList.add('dragging');
+      event.dataTransfer?.setData('text/plain', String(index));
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+    });
+
+    this.layerListEl.addEventListener('dragover', (event) => {
+      if (this.draggingLayerIndex === null) return;
+      const row = (event.target as HTMLElement).closest<HTMLElement>('.layer-row[data-layer-index]');
+      if (!row) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      this.layerListEl.querySelectorAll('.layer-row.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      row.classList.add('drag-over');
+    });
+
+    this.layerListEl.addEventListener('dragleave', (event) => {
+      const row = (event.target as HTMLElement).closest<HTMLElement>('.layer-row[data-layer-index]');
+      row?.classList.remove('drag-over');
+    });
+
+    this.layerListEl.addEventListener('drop', (event) => {
+      event.preventDefault();
+      const row = (event.target as HTMLElement).closest<HTMLElement>('.layer-row[data-layer-index]');
+      const fromIndex = this.draggingLayerIndex;
+      this.draggingLayerIndex = null;
+      this.layerListEl.querySelectorAll('.layer-row.drag-over, .layer-row.dragging').forEach((el) => {
+        el.classList.remove('drag-over', 'dragging');
+      });
+      if (!row || fromIndex === null) return;
+      const toIndex = Number(row.dataset.layerIndex);
+      if (!Number.isInteger(toIndex) || fromIndex === toIndex) return;
+      this.reorderLayer(fromIndex, toIndex);
+    });
+
+    this.layerListEl.addEventListener('dragend', () => {
+      this.draggingLayerIndex = null;
+      this.layerListEl.querySelectorAll('.layer-row.drag-over, .layer-row.dragging').forEach((el) => {
+        el.classList.remove('drag-over', 'dragging');
+      });
+    });
+
+    document.getElementById('btn-layers-toggle-all')?.addEventListener('click', () => {
+      this.toggleBulkLayerVisibility();
+    });
+    document.getElementById('btn-layers-toggle-selected')?.addEventListener('click', () => {
+      if (this.selection.size === 0) return;
+      this.toggleBulkLayerVisibility([...this.selection]);
     });
   }
 
@@ -440,12 +517,20 @@ export class AnnotationEditor {
   }
 
   public getCleanScene(): Scene {
-    return {
+    const clean: Scene = {
       canvas: { ...this.scene.canvas },
       shadow: this.scene.shadow ?? true,
       annotations: this.scene.annotations.map((ann) => this.cleanAnnotation(ann)),
       hidden_annotations: this.scene.hidden_annotations?.length ? [...this.scene.hidden_annotations] : undefined,
     };
+    if (this.scene.outline !== undefined) clean.outline = Boolean(this.scene.outline);
+    if (typeof this.scene.outline_color === 'string' && this.scene.outline_color.trim()) {
+      clean.outline_color = this.scene.outline_color.trim();
+    }
+    if (this.scene.outline_width !== undefined && Number.isFinite(Number(this.scene.outline_width))) {
+      clean.outline_width = Number(this.scene.outline_width);
+    }
+    return clean;
   }
 
   public hasImage(): boolean {
@@ -456,6 +541,25 @@ export class AnnotationEditor {
     const base: any = { type: anno.type };
     if (anno.style) base.style = anno.style;
     if (anno.shadow !== undefined) base.shadow = anno.shadow;
+    const copyOutline = (res: any) => {
+      if (anno.outline !== undefined) res.outline = Boolean(anno.outline);
+      if (typeof anno.outline_color === 'string' && anno.outline_color.trim().length > 0) {
+        res.outline_color = anno.outline_color.trim();
+      }
+      if (anno.outline_width !== undefined && anno.outline_width !== null && anno.outline_width !== '') {
+        const w = Number(anno.outline_width);
+        if (Number.isFinite(w) && w >= 0.5 && w <= 12) res.outline_width = w;
+      }
+    };
+    const copyTypography = (res: any) => {
+      if (typeof anno.font_family === 'string' && anno.font_family.trim().length > 0) {
+        res.font_family = anno.font_family.trim();
+      }
+      if (anno.font_size !== undefined && anno.font_size !== null) {
+        const size = Number(anno.font_size);
+        if (Number.isFinite(size) && size > 0) res.font_size = size;
+      }
+    };
 
     switch (anno.type) {
       case 'arrow': {
@@ -483,9 +587,10 @@ export class AnnotationEditor {
             res.text_placement = placement;
           }
         }
+        copyTypography(res);
         if (anno.position) res.position = anno.position;
         if (anno.box !== undefined) res.box = Boolean(anno.box);
-        if (anno.outline !== undefined) res.outline = Boolean(anno.outline);
+        copyOutline(res);
         return res;
       }
       case 'bezier-arrow': {
@@ -507,11 +612,12 @@ export class AnnotationEditor {
             res.text_placement = placement;
           }
         }
+        copyTypography(res);
         if (anno.position) res.position = anno.position;
         if (anno.offset !== undefined) res.offset = Number(anno.offset);
         if (anno.t !== undefined) res.t = Number(anno.t);
         if (anno.box !== undefined) res.box = Boolean(anno.box);
-        if (anno.outline !== undefined) res.outline = Boolean(anno.outline);
+        copyOutline(res);
         return res;
       }
       case 'rect':
@@ -534,6 +640,7 @@ export class AnnotationEditor {
           if (anno.rx !== undefined) res.rx = Number(anno.rx);
           if (anno.ry !== undefined) res.ry = Number(anno.ry);
         }
+        copyOutline(res);
         return res;
       }
       case 'step-arrow': {
@@ -551,7 +658,9 @@ export class AnnotationEditor {
           res.step = parseInt(String(anno.step), 10) || 1;
         }
         if (anno.text) res.text = String(anno.text);
+        copyTypography(res);
         if (anno.position) res.position = anno.position;
+        copyOutline(res);
         return res;
       }
       case 'callout':
@@ -566,9 +675,11 @@ export class AnnotationEditor {
           Math.max(1, Math.round(anno.target[3])),
         ];
         res.text = String(anno.text ?? '');
+        copyTypography(res);
         if (anno.position) res.position = anno.position;
         if (anno.max_width !== undefined) res.max_width = Number(anno.max_width);
-        if (anno.outline !== undefined) res.outline = Boolean(anno.outline);
+        if (anno.box !== undefined) res.box = Boolean(anno.box);
+        copyOutline(res);
         return res;
       }
       case 'badge': {
@@ -585,8 +696,10 @@ export class AnnotationEditor {
           res.step = parseInt(String(anno.step), 10) || 1;
         }
         if (anno.text) res.text = String(anno.text);
+        copyTypography(res);
         if (anno.position) res.position = anno.position;
         if (anno.arrow !== undefined) res.arrow = Boolean(anno.arrow);
+        copyOutline(res);
         return res;
       }
       case 'pin': {
@@ -599,8 +712,9 @@ export class AnnotationEditor {
         ];
         if (anno.icon) res.icon = String(anno.icon);
         if (anno.text) res.text = String(anno.text);
+        copyTypography(res);
         if (anno.position) res.position = anno.position;
-        if (anno.outline !== undefined) res.outline = Boolean(anno.outline);
+        copyOutline(res);
         return res;
       }
       case 'mosaic':
@@ -614,6 +728,7 @@ export class AnnotationEditor {
           Math.max(1, Math.round(anno.target[2])),
           Math.max(1, Math.round(anno.target[3])),
         ];
+        if (anno.type === 'bullseye') copyOutline(res);
         return res;
       }
       case 'divider': {
@@ -625,6 +740,7 @@ export class AnnotationEditor {
           Math.max(1, Math.round(anno.target[3])),
         ];
         if (anno.position) res.position = anno.position;
+        copyOutline(res);
         return res;
       }
       default:
@@ -668,24 +784,73 @@ export class AnnotationEditor {
     this.updateInspector();
   }
 
-  private moveLayer(index: number, direction: number): void {
-    const next = index + direction;
-    if (next < 0 || next >= this.scene.annotations.length) return;
-    [this.scene.annotations[index], this.scene.annotations[next]] =
-      [this.scene.annotations[next], this.scene.annotations[index]];
-    this.scene.hidden_annotations = (this.scene.hidden_annotations ?? []).map((hidden) =>
-      hidden === index ? next : hidden === next ? index : hidden);
-    const selected = [...this.selection].map(i => i === index ? next : i === next ? index : i);
-    this.selectedIndex = selected[0] ?? null;
-    this.selection = new Set(selected);
+  private toggleBulkLayerVisibility(targetIndices?: number[]): void {
+    const nextHidden = toggleBulkVisibility(
+      this.scene.annotations.length,
+      this.scene.hidden_annotations ?? [],
+      targetIndices,
+    );
+    this.scene.hidden_annotations = nextHidden;
+    const hiddenSet = new Set(nextHidden);
+    this.selectMany([...this.selection].filter(i => !hiddenSet.has(i)));
     this.pushState();
     this.render();
     this.updateInspector();
   }
 
+  private duplicateLayer(index: number): void {
+    const source = this.scene.annotations[index];
+    if (!source) return;
+    const clone = offsetAnnotation(source, 16, 16);
+    const insertAt = index + 1;
+    this.scene.annotations.splice(insertAt, 0, clone);
+    this.scene.hidden_annotations = (this.scene.hidden_annotations ?? [])
+      .map((hidden) => (hidden >= insertAt ? hidden + 1 : hidden));
+    this.layerSelectionAnchor = insertAt;
+    this.selectedIndex = insertAt;
+    this.pushState();
+    this.render();
+    this.updateHandles();
+    this.updateInspector();
+  }
+
+  private reorderLayer(fromIndex: number, toIndex: number): void {
+    const next = reorderLayerState(
+      this.scene.annotations,
+      this.scene.hidden_annotations ?? [],
+      [...this.selection],
+      fromIndex,
+      toIndex,
+    );
+    this.scene.annotations = next.annotations;
+    this.scene.hidden_annotations = next.hidden;
+    this.selectMany(next.selection);
+    this.layerSelectionAnchor = toIndex;
+    this.pushState();
+    this.render();
+    this.updateHandles();
+    this.updateInspector();
+  }
+
+  private moveLayer(index: number, direction: number): void {
+    const next = index + direction;
+    if (next < 0 || next >= this.scene.annotations.length) return;
+    this.reorderLayer(index, next);
+  }
+
   private updateLayerList(): void {
     const annotations = this.scene.annotations;
     this.layerCountEl.textContent = String(annotations.length);
+    const toggleAllBtn = document.getElementById('btn-layers-toggle-all') as HTMLButtonElement | null;
+    const toggleSelectedBtn = document.getElementById('btn-layers-toggle-selected') as HTMLButtonElement | null;
+    if (toggleAllBtn) {
+      toggleAllBtn.disabled = annotations.length === 0;
+      const allHidden = annotations.length > 0 && annotations.every((_, i) => this.scene.hidden_annotations?.includes(i));
+      toggleAllBtn.textContent = allHidden ? '◌' : '◉';
+    }
+    if (toggleSelectedBtn) {
+      toggleSelectedBtn.disabled = this.selection.size === 0;
+    }
     this.layerListEl.replaceChildren();
     if (annotations.length === 0) {
       const empty = document.createElement('div');
@@ -699,6 +864,13 @@ export class AnnotationEditor {
       const hidden = this.scene.hidden_annotations?.includes(index) ?? false;
       const row = document.createElement('div');
       row.className = `layer-row${this.selection.has(index) ? ' active' : ''}${hidden ? ' hidden-layer' : ''}`;
+      row.draggable = true;
+      row.dataset.layerIndex = String(index);
+      const handle = document.createElement('span');
+      handle.className = 'layer-drag-handle';
+      handle.textContent = '⋮⋮';
+      handle.title = t('ドラッグして順序を変更');
+      row.appendChild(handle);
       const addButton = (action: string, label: string, title: string): HTMLButtonElement => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -713,6 +885,8 @@ export class AnnotationEditor {
       const detail = 'text' in annotation && annotation.text ? `: ${annotation.text}` : '';
       addButton('select', `${index + 1}. ${annotation.type}${detail}`, t('このマークを選択'));
       addButton('visibility', hidden ? '◌' : '◉', hidden ? t('表示する') : t('非表示にする'));
+      addButton('duplicate', '⧉', t('このマークを複製'));
+      addButton('delete', '🗑', t('このマークを削除'));
       addButton('up', '↑', t('前面に移動')).disabled = index === annotations.length - 1;
       addButton('down', '↓', t('背面に移動')).disabled = index === 0;
       this.layerListEl.appendChild(row);
@@ -2289,10 +2463,11 @@ export class AnnotationEditor {
     }
     const fields: [string,string,string[] | null][]=types[0] === 'mosaic' ? [] : [['style',t('スタイル'),Object.keys(STYLE_LABELS)]];
     if (!['spotlight', 'divider', 'mosaic'].includes(types[0])) fields.push(['shadow',t('影'),['true','false']]);
-    if (['arrow','bezier-arrow','callout','pin','label'].includes(types[0])) fields.push(['outline',t('縁取り'),['true','false']]);
+    if (!['spotlight', 'mosaic'].includes(types[0])) fields.push(['outline',t('縁取り'),['true','false']],['outline_color',t('縁取りの色'),null],['outline_width',t('縁取りの太さ'),null]);
     if (['badge','step-arrow'].includes(types[0])) fields.push(['step',t('手順番号'),null]);
     if (types[0] === 'badge') fields.push(['arrow',t('矢印を表示'),['true','false']],['target_box',t('対象の四角い枠を表示'),['true','false']]);
     if (types[0] === 'callout') fields.push(['target_box',t('対象の四角い枠を表示'),['true','false']]);
+    if (['callout','label'].includes(types[0])) fields.push(['box',t('テキスト背景'),['true','false']]);
     if (types[0] === 'rect') {
       this.inspectorEl.insertAdjacentHTML('beforeend', this.cornerSliderHtml(annotations));
       this.bindCornerSlider(indices, annotations);
@@ -2302,8 +2477,8 @@ export class AnnotationEditor {
     if (['arrow','bezier-arrow','step-arrow','rect','rounded-rect','circle','divider'].includes(types[0])) fields.push(['stroke_width',t('線の太さ'),null]);
     if (['rect','rounded-rect','circle'].includes(types[0])) fields.push(['line_style',t('線種'),['solid','dashed','dotted']],['fill_style',t('塗りつぶし'),['none','light','solid']]);
     if (['arrow','bezier-arrow'].includes(types[0])) fields.push(['line_style',t('線種'),['solid','dashed','dotted']],['arrowhead',t('矢印の先端'),['filled','open']],['arrow_skin',t('矢印の形'),['classic','sketch','bold']],['box',t('テキスト背景'),['true','false']],['text_placement',t('テキスト位置'),['middle','end']]);
-    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label'].includes(types[0])) fields.push(['text',t('テキスト'),null],['font_family',t('フォント'),['sans-serif','serif','monospace']]);
-    if (['arrow','bezier-arrow','callout','label'].includes(types[0])) fields.push(['font_size',t('文字サイズ'),null]);
+    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label'].includes(types[0])) fields.push(['text',t('テキスト'),null],['font_family',t('フォント'),['Arial','Noto Sans','DejaVu Sans','Helvetica','Liberation Sans','sans-serif','serif','monospace']]);
+    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label'].includes(types[0])) fields.push(['font_size',t('文字サイズ'),null]);
     for (const [key,title,options] of fields) {
       const label=document.createElement('label'); label.textContent=title;
       const input=document.createElement(options ? 'select' : 'input'); input.className='form-control';
@@ -2315,14 +2490,15 @@ export class AnnotationEditor {
         for(const value of options!) input.add(new Option(key === 'style' ? STYLE_LABELS[value as SemanticStyle] : value,value));
         input.value=common===undefined ? '' : String(common);
       } else {
-        input.type=['stroke_width','font_size','step','rx','ry'].includes(key) ? 'number' : 'text';
+        input.type=['stroke_width','outline_width','font_size','step','rx','ry'].includes(key) ? 'number' : key === 'outline_color' ? 'color' : 'text';
         if(input.type==='number') {
-          input.min=['rx','ry'].includes(key) ? '0' : '1';
+          input.min=['rx','ry'].includes(key) ? '0' : key === 'outline_width' ? '0.5' : '1';
           if (key==='stroke_width') input.max='16';
+          if (key==='outline_width') input.max='12';
           if (key==='font_size') input.max='200';
           input.step=key==='step' ? '1' : '0.5';
         }
-        input.value=common===undefined ? '' : String(common); input.placeholder=t('混在・未設定');
+        input.value=common===undefined ? (key === 'outline_color' ? '#ffffff' : '') : String(common); input.placeholder=t('混在・未設定');
       }
       input.addEventListener('change',()=>{
         // Undo or a selection change can blur a pending input while replacing
@@ -2330,7 +2506,7 @@ export class AnnotationEditor {
         if (annotations.some((a, i) => this.scene.annotations[indices[i]] !== a || !this.selection.has(indices[i]))) return;
         if(input instanceof HTMLSelectElement && input.value==='') return;
         if(input instanceof HTMLInputElement && input.type==='number' && (!input.validity.valid || input.value==='')) return;
-        const value=['shadow','box','outline','arrow','target_box','rounded'].includes(key) ? input.value==='true' : ['stroke_width','font_size','step','rx','ry'].includes(key) ? Number(input.value) : input.value;
+        const value=['shadow','box','outline','arrow','target_box','rounded'].includes(key) ? input.value==='true' : ['stroke_width','outline_width','font_size','step','rx','ry'].includes(key) ? Number(input.value) : input.value;
         for(const a of annotations) {
           (a as any)[key]=value;
           if(key==='text' && String(value).trim()) (a as any).has_text=true;
@@ -2475,6 +2651,50 @@ export class AnnotationEditor {
           <textarea id="prop-text" class="form-control">${(anno as any).text ?? ''}</textarea>
         </div>
       `;
+      if (anno.type === 'callout' || anno.type === 'label') {
+        html += `<div class="form-group">
+          <label class="checkbox-label" style="display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; color: var(--text-muted);">
+            <input type="checkbox" id="prop-box" ${(anno as any).box !== false ? 'checked' : ''} />
+            <span>${t('テキストに背景枠 (ピルボックス) を付ける')}</span>
+          </label>
+        </div>`;
+      }
+    }
+
+    // Shadow & Outline controls (single selection)
+    const supportsShadow = !['spotlight', 'divider', 'mosaic'].includes(anno.type);
+    const supportsOutline = !['spotlight', 'mosaic'].includes(anno.type);
+    if (supportsShadow || supportsOutline) {
+      const defaultOutline = ['label', 'callout', 'pin', 'badge', 'step-arrow'].includes(anno.type);
+      const outlineEnabled = (anno as any).outline !== undefined ? Boolean((anno as any).outline) : (this.scene.outline ?? defaultOutline);
+      const shadowEnabled = anno.shadow !== undefined ? Boolean(anno.shadow) : (this.scene.shadow ?? true);
+      const outlineColor = typeof (anno as any).outline_color === 'string' && (anno as any).outline_color.trim()
+        ? (anno as any).outline_color.trim()
+        : (this.scene.outline_color ?? '#ffffff');
+      const outlineWidth = (anno as any).outline_width ?? this.scene.outline_width ?? (['badge', 'step-arrow', 'rect', 'rounded-rect', 'circle', 'divider', 'bullseye', 'arrow', 'bezier-arrow'].includes(anno.type) ? 2 : 1.5);
+      html += `<div class="form-group">`;
+      if (supportsShadow) {
+        html += `<label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px;">
+          <input type="checkbox" id="prop-shadow" ${shadowEnabled ? 'checked' : ''} />
+          <span>${t('影')}</span>
+        </label>`;
+      }
+      if (supportsOutline) {
+        html += `<label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px;">
+          <input type="checkbox" id="prop-outline" ${outlineEnabled ? 'checked' : ''} />
+          <span>${t('縁取り')}</span>
+        </label>
+        <div id="outline-details" style="display: ${outlineEnabled ? 'block' : 'none'}; padding-left: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
+            <label for="prop-outline-color" style="font-size: 12px; margin: 0;">${t('縁取りの色')}</label>
+            <input id="prop-outline-color" type="color" value="${escapeXml(outlineColor.startsWith('#') && outlineColor.length === 7 ? outlineColor : '#ffffff')}" />
+            <button type="button" id="btn-reset-outline-color" class="btn btn-sm" style="padding: 2px 6px; font-size: 11px;">${t('白に戻す')}</button>
+          </div>
+          <label for="prop-outline-width" style="font-size: 12px;">${t('縁取りの太さ')}: <span id="outline-width-val">${outlineWidth}px</span></label>
+          <input id="prop-outline-width" type="range" class="form-control" min="0.5" max="12" step="0.5" value="${outlineWidth}" style="margin-top: 4px;" />
+        </div>`;
+      }
+      html += `</div>`;
     }
 
     // Step number (only for step-arrow and badge)
@@ -2488,22 +2708,30 @@ export class AnnotationEditor {
     }
 
     // Typography (Font family & Font size)
-    const showTypography = anno.type === 'callout' || anno.type === 'label' ||
+    const showTypography = anno.type === 'callout' || anno.type === 'label' || anno.type === 'pin' || anno.type === 'badge' || anno.type === 'step-arrow' ||
       ((anno.type === 'bezier-arrow' || anno.type === 'arrow') && ((anno as any).has_text ?? Boolean((anno as any).text)));
     if (showTypography) {
-      const currentFamily = (anno as any).font_family ?? 'Arial';
-      const currentSize = (anno as any).font_size ?? 14;
+      const currentFamily = typeof (anno as any).font_family === 'string' ? (anno as any).font_family.trim() : '';
+      const currentSize = (anno as any).font_size ?? (anno.type === 'badge' || anno.type === 'step-arrow' ? 13 : 14);
+      const standardFonts = ['Arial', 'Noto Sans', 'DejaVu Sans', 'Helvetica', 'Liberation Sans', 'sans-serif', 'serif', 'monospace'];
+      const customFontOption = currentFamily && !standardFonts.includes(currentFamily)
+        ? `<option value="${escapeXml(currentFamily)}" selected>${escapeXml(currentFamily)}</option>`
+        : '';
 
       html += t`
         <div class="form-group">
           <label>フォント設定</label>
           <select id="prop-font-family" class="form-control">
+            <option value="" ${currentFamily === '' ? 'selected' : ''}>標準（テーマ既定）</option>
+            ${customFontOption}
             <option value="Arial" ${currentFamily === 'Arial' ? 'selected' : ''}>Arial</option>
             <option value="Noto Sans" ${currentFamily === 'Noto Sans' ? 'selected' : ''}>Noto Sans</option>
             <option value="DejaVu Sans" ${currentFamily === 'DejaVu Sans' ? 'selected' : ''}>DejaVu Sans</option>
             <option value="Helvetica" ${currentFamily === 'Helvetica' ? 'selected' : ''}>Helvetica</option>
             <option value="Liberation Sans" ${currentFamily === 'Liberation Sans' ? 'selected' : ''}>Liberation Sans</option>
-            <option value="sans-serif" ${currentFamily === 'sans-serif' ? 'selected' : ''}>標準 Sans-Serif</option>
+            <option value="sans-serif" ${currentFamily === 'sans-serif' ? 'selected' : ''}>Sans-Serif</option>
+            <option value="serif" ${currentFamily === 'serif' ? 'selected' : ''}>Serif</option>
+            <option value="monospace" ${currentFamily === 'monospace' ? 'selected' : ''}>Monospace</option>
           </select>
         </div>
         <div class="form-group">
@@ -2660,7 +2888,7 @@ export class AnnotationEditor {
       });
     }
 
-    // Box toggle for arrow and bezier-arrow
+    // Box toggle for arrow, bezier-arrow, callout, and label
     const boxCheckbox = document.getElementById('prop-box') as HTMLInputElement | null;
     if (boxCheckbox) {
       boxCheckbox.addEventListener('change', () => {
@@ -2668,6 +2896,55 @@ export class AnnotationEditor {
         this.pushState();
         this.scheduleRender();
       });
+    }
+
+    // Shadow & Outline controls
+    const shadowCheckbox = document.getElementById('prop-shadow') as HTMLInputElement | null;
+    if (shadowCheckbox) {
+      shadowCheckbox.addEventListener('change', () => {
+        anno.shadow = shadowCheckbox.checked;
+        this.pushState();
+        this.scheduleRender();
+      });
+    }
+    const outlineCheckbox = document.getElementById('prop-outline') as HTMLInputElement | null;
+    const outlineDetails = document.getElementById('outline-details') as HTMLElement | null;
+    if (outlineCheckbox) {
+      outlineCheckbox.addEventListener('change', () => {
+        (anno as any).outline = outlineCheckbox.checked;
+        if (outlineDetails) outlineDetails.style.display = outlineCheckbox.checked ? 'block' : 'none';
+        this.pushState();
+        this.scheduleRender();
+      });
+    }
+    const outlineColorEl = document.getElementById('prop-outline-color') as HTMLInputElement | null;
+    if (outlineColorEl) {
+      outlineColorEl.addEventListener('input', () => {
+        (anno as any).outline_color = outlineColorEl.value;
+        this.scheduleRender();
+      });
+      outlineColorEl.addEventListener('change', () => this.pushState());
+    }
+    const resetOutlineColorBtn = document.getElementById('btn-reset-outline-color') as HTMLButtonElement | null;
+    if (resetOutlineColorBtn && outlineColorEl) {
+      resetOutlineColorBtn.addEventListener('click', () => {
+        delete (anno as any).outline_color;
+        outlineColorEl.value = '#ffffff';
+        this.pushState();
+        this.scheduleRender();
+      });
+    }
+    const outlineWidthEl = document.getElementById('prop-outline-width') as HTMLInputElement | null;
+    if (outlineWidthEl) {
+      outlineWidthEl.addEventListener('input', () => {
+        const val = parseFloat(outlineWidthEl.value);
+        if (!Number.isFinite(val)) return;
+        (anno as any).outline_width = val;
+        const valLabel = document.getElementById('outline-width-val');
+        if (valLabel) valLabel.textContent = `${val}px`;
+        this.scheduleRender();
+      });
+      outlineWidthEl.addEventListener('change', () => this.pushState());
     }
 
     // Text placement for arrow and bezier-arrow (中間 or 終点)
@@ -2724,7 +3001,8 @@ export class AnnotationEditor {
     const fontFamEl = document.getElementById('prop-font-family') as HTMLSelectElement | null;
     if (fontFamEl) {
       fontFamEl.addEventListener('change', () => {
-        (anno as any).font_family = fontFamEl.value;
+        if (fontFamEl.value) (anno as any).font_family = fontFamEl.value;
+        else delete (anno as any).font_family;
         this.pushState();
         this.scheduleRender();
       });

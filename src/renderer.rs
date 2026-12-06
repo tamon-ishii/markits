@@ -8,11 +8,12 @@ fn arrow_dash(style: LineStyle) -> &'static str {
     match style { LineStyle::Solid => "", LineStyle::Dashed => " stroke-dasharray=\"9 6\"", LineStyle::Dotted => " stroke-dasharray=\"2 5\"" }
 }
 
-fn classic_arrow(points: &[Point], curve_control: Option<Point>, color: &str, width: f64, line_style: LineStyle, arrowhead: ArrowheadStyle, filter: &str) -> String {
+fn classic_arrow(points: &[Point], curve_control: Option<Point>, color: &str, width: f64, line_style: LineStyle, arrowhead: ArrowheadStyle, filter: &str, outline: Option<(&str, f64)>) -> String {
     let Some(tip) = points.last() else { return String::new(); };
     let length: f64 = points.windows(2).map(|pair| pair[0].distance_to(&pair[1])).sum();
     if length < 5.0 {
-        return format!("  <line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{color}\" stroke-width=\"{width}\" stroke-linecap=\"round\"{filter}/>\n", points[0].x, points[0].y, tip.x, tip.y);
+        let halo = outline.map(|(oc, ow)| format!("  <line class=\"classic-arrow-halo\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{oc}\" stroke-width=\"{}\" stroke-linecap=\"round\"/>\n", points[0].x, points[0].y, tip.x, tip.y, width + ow * 2.0)).unwrap_or_default();
+        return format!("{halo}  <line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{color}\" stroke-width=\"{width}\" stroke-linecap=\"round\"{filter}/>\n", points[0].x, points[0].y, tip.x, tip.y);
     }
     let head_length = (width * 3.5).clamp(18.0, 30.0);
     let head_half = (width * 2.3).clamp(10.0, 22.0);
@@ -44,7 +45,9 @@ fn classic_arrow(points: &[Point], curve_control: Option<Point>, color: &str, wi
     } else {
         format!("<line x1=\"{}\" y1=\"{}\" x2=\"{:.2}\" y2=\"{:.2}\"", points[0].x, points[0].y, stop_point.x, stop_point.y)
     };
-    let shaft = format!("    {shaft_shape} class=\"classic-arrow-shaft\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width}\" stroke-linecap=\"round\"{} />\n", arrow_dash(line_style));
+    let dash = arrow_dash(line_style);
+    let shaft_halo = outline.map(|(oc, ow)| format!("    {shaft_shape} class=\"classic-arrow-halo\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{}\" stroke-linecap=\"round\"{dash} />\n", width + ow * 2.0)).unwrap_or_default();
+    let shaft = format!("    {shaft_shape} class=\"classic-arrow-shaft\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width}\" stroke-linecap=\"round\"{dash} />\n");
     let previous = points[points.len() - 2];
     let dx = tip.x - previous.x;
     let dy = tip.y - previous.y;
@@ -58,16 +61,20 @@ fn classic_arrow(points: &[Point], curve_control: Option<Point>, color: &str, wi
     let right_x = base_x + uy * head_half;
     let right_y = base_y - ux * head_half;
     let head_shape = format!("M {left_x:.2} {left_y:.2} L {:.2} {:.2} L {right_x:.2} {right_y:.2}", tip.x, tip.y);
+    let head_halo = outline.map(|(oc, ow)| match arrowhead {
+        ArrowheadStyle::Filled => format!("    <path class=\"classic-arrow-head-halo\" d=\"{head_shape} Z\" fill=\"{oc}\" stroke=\"{oc}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>\n", ow * 2.0),
+        ArrowheadStyle::Open => format!("    <path class=\"classic-arrow-head-halo\" d=\"{head_shape}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n", width.max(2.5) + ow * 2.0),
+    }).unwrap_or_default();
     let head = match arrowhead {
         ArrowheadStyle::Filled => format!("    <path class=\"classic-arrow-head\" d=\"{head_shape} Z\" fill=\"{color}\"/>\n"),
         ArrowheadStyle::Open => format!("    <path class=\"classic-arrow-head\" d=\"{head_shape}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n", width.max(2.5)),
     };
-    format!("  <g{filter}>\n{shaft}{head}  </g>\n")
+    format!("  <g{filter}>\n{shaft_halo}{head_halo}{shaft}{head}  </g>\n")
 }
 
 /// Draws a single silhouette along the arrow's centre line. A taper and a wide head
 /// are part of the same path, so curved arrows keep their shape around bends.
-fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &str, filter: &str) -> Option<String> {
+fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &str, filter: &str, outline: Option<(&str, f64)>) -> Option<String> {
     if points.len() < 2 { return None; }
     let mut distances = vec![0.0; points.len()];
     for i in 1..points.len() {
@@ -124,11 +131,22 @@ fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &
     path.push_str(&format!(" L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2}", neck.x + nx * head_half, neck.y + ny * head_half, tip.x, tip.y, neck.x - nx * head_half, neck.y - ny * head_half));
     for p in right.iter().rev() { path.push_str(&format!(" L {:.2} {:.2}", p.x, p.y)); }
     path.push_str(" Z");
-    match skin {
-        ArrowSkin::Bold => Some(format!("  <path d=\"{path}\" fill=\"{color}\"{filter}/>\n")),
-        ArrowSkin::Sketch => Some(format!("  <path d=\"{path}\" fill=\"url(#arrow-hatch-{key})\" stroke=\"{color}\" stroke-width=\"{sketch_outline}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{filter}/>\n")),
-        ArrowSkin::Classic => None,
+    let main = match skin {
+        ArrowSkin::Bold => format!("  <path d=\"{path}\" fill=\"{color}\"{filter}/>\n"),
+        ArrowSkin::Sketch => format!("  <path d=\"{path}\" fill=\"url(#arrow-hatch-{key})\" stroke=\"{color}\" stroke-width=\"{sketch_outline}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{filter}/>\n"),
+        ArrowSkin::Classic => return None,
+    };
+    if let Some((oc, ow)) = outline {
+        let halo_width = match skin {
+            ArrowSkin::Sketch => sketch_outline + ow * 2.0,
+            _ => ow * 2.0,
+        };
+        let main_inner = main.replace(filter, "");
+        return Some(format!(
+            "  <g{filter}>\n    <path class=\"skin-arrow-halo\" d=\"{path}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{halo_width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n  {main_inner}  </g>\n"
+        ));
     }
+    Some(main)
 }
 /// Geometry returned alongside the SVG for editor and automation clients.
 #[derive(Debug, Clone, Serialize)]
@@ -267,6 +285,13 @@ impl SvgRenderer {
         Self { theme }
     }
 
+    fn font_family<'a>(&'a self, custom: Option<&'a str>) -> std::borrow::Cow<'a, str> {
+        match custom.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(family) => std::borrow::Cow::Owned(escape_xml(family)),
+            None => std::borrow::Cow::Borrowed(self.theme.font_family),
+        }
+    }
+
     pub fn render_scene(&self, scene: &ResolvedScene) -> String {
         let mut svg = String::with_capacity(4096);
         let w = scene.canvas.width;
@@ -389,15 +414,23 @@ impl SvgRenderer {
                         rect.x, rect.y, rect.width, rect.height, tokens.light_fill, tokens.stroke_color, tokens.stroke_width
                     ));
                 }
-                ResolvedAnnotation::Divider { start, end, style, stroke_width } => {
+                ResolvedAnnotation::Divider { start, end, style, stroke_width, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
+                    if *outline {
+                        let ow = outline_width.unwrap_or(2.0);
+                        svg.push_str(&format!(
+                            r#"  <line data-outline-halo="true" x1="{}" y1="{}" x2="{}" y2="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"/>
+"#,
+                            start.x, start.y, end.x, end.y, outline_color, stroke_width + ow * 2.0
+                        ));
+                    }
                     svg.push_str(&format!(
                         r#"  <line x1="{}" y1="{}" x2="{}" y2="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"/>
 "#,
                         start.x, start.y, end.x, end.y, tokens.stroke_color, stroke_width
                     ));
                 }
-                ResolvedAnnotation::Rect { rect, style, stroke_width, line_style, fill_style, .. } => {
+                ResolvedAnnotation::Rect { rect, style, stroke_width, line_style, fill_style, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
                     let fill = match fill_style {
@@ -405,13 +438,21 @@ impl SvgRenderer {
                         crate::model::FillStyle::Light => &tokens.light_fill,
                         crate::model::FillStyle::Solid => &tokens.stroke_color,
                     };
+                    if *outline {
+                        let ow = outline_width.unwrap_or(2.0);
+                        svg.push_str(&format!(
+                            r#"  <rect data-outline-halo="true" x="{}" y="{}" width="{}" height="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
+"#,
+                            rect.x, rect.y, rect.width, rect.height, outline_color, sw + ow * 2.0, arrow_dash(*line_style)
+                        ));
+                    }
                     svg.push_str(&format!(
                         r#"  <rect x="{}" y="{}" width="{}" height="{}" fill="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
 "#,
                         rect.x, rect.y, rect.width, rect.height, fill, tokens.stroke_color, sw, arrow_dash(*line_style)
                     ));
                 }
-                ResolvedAnnotation::RoundedRect { rect, rx, ry, style, stroke_width, line_style, fill_style, .. } => {
+                ResolvedAnnotation::RoundedRect { rect, rx, ry, style, stroke_width, line_style, fill_style, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
                     let fill = match fill_style {
@@ -419,13 +460,21 @@ impl SvgRenderer {
                         crate::model::FillStyle::Light => &tokens.light_fill,
                         crate::model::FillStyle::Solid => &tokens.stroke_color,
                     };
+                    if *outline {
+                        let ow = outline_width.unwrap_or(2.0);
+                        svg.push_str(&format!(
+                            r#"  <rect data-outline-halo="true" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
+"#,
+                            rect.x, rect.y, rect.width, rect.height, rx, ry, outline_color, sw + ow * 2.0, arrow_dash(*line_style)
+                        ));
+                    }
                     svg.push_str(&format!(
                         r#"  <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
 "#,
                         rect.x, rect.y, rect.width, rect.height, rx, ry, fill, tokens.stroke_color, sw, arrow_dash(*line_style)
                     ));
                 }
-                ResolvedAnnotation::Circle { cx, cy, rx, ry, style, stroke_width, line_style, fill_style, .. } => {
+                ResolvedAnnotation::Circle { cx, cy, rx, ry, style, stroke_width, line_style, fill_style, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
                     let fill = match fill_style {
@@ -433,35 +482,60 @@ impl SvgRenderer {
                         crate::model::FillStyle::Light => &tokens.light_fill,
                         crate::model::FillStyle::Solid => &tokens.stroke_color,
                     };
+                    if *outline {
+                        let ow = outline_width.unwrap_or(2.0);
+                        svg.push_str(&format!(
+                            r#"  <ellipse data-outline-halo="true" cx="{}" cy="{}" rx="{}" ry="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
+"#,
+                            cx, cy, rx, ry, outline_color, sw + ow * 2.0, arrow_dash(*line_style)
+                        ));
+                    }
                     svg.push_str(&format!(
                         r#"  <ellipse cx="{}" cy="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
 "#,
                         cx, cy, rx, ry, fill, tokens.stroke_color, sw, arrow_dash(*line_style)
                     ));
                 }
-                ResolvedAnnotation::Bullseye { center, outer_radius, inner_radius, dot_radius, style, shadow } => {
+                ResolvedAnnotation::Bullseye { center, outer_radius, inner_radius, dot_radius, style, shadow, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+                    let halo = if *outline {
+                        let ow = outline_width.unwrap_or(2.0);
+                        format!(
+                            r#"    <circle data-outline-halo="true" cx="{}" cy="{}" r="{}" fill="none" stroke="{}" stroke-width="{}"/>
+    <circle data-outline-halo="true" cx="{}" cy="{}" r="{}" fill="none" stroke="{}" stroke-width="{}"/>
+    <circle data-outline-halo="true" cx="{}" cy="{}" r="{}" fill="{}"/>
+"#,
+                            center.x, center.y, outer_radius, outline_color, 3.5 + ow * 2.0,
+                            center.x, center.y, inner_radius, outline_color, 1.8 + ow * 2.0,
+                            center.x, center.y, dot_radius + ow, outline_color
+                        )
+                    } else {
+                        String::new()
+                    };
                     svg.push_str(&format!(
                         r#"  <g{}>
-    <circle cx="{}" cy="{}" r="{}" fill="none" stroke="{}" stroke-width="3.5"/>
+{}    <circle cx="{}" cy="{}" r="{}" fill="none" stroke="{}" stroke-width="3.5"/>
     <circle cx="{}" cy="{}" r="{}" fill="none" stroke="{}" stroke-width="1.8"/>
     <circle cx="{}" cy="{}" r="{}" fill="{}"/>
   </g>
 "#,
                         filter_attr,
+                        halo,
                         center.x, center.y, outer_radius, tokens.stroke_color,
                         center.x, center.y, inner_radius, tokens.stroke_color,
                         center.x, center.y, dot_radius, tokens.stroke_color
                     ));
                 }
-                ResolvedAnnotation::Arrow { start, end, text, style, shadow, stroke_width, line_style, arrowhead, arrow_skin, boxed, outline, text_placement, font_size } => {
+                ResolvedAnnotation::Arrow { start, end, text, style, shadow, stroke_width, line_style, arrowhead, arrow_skin, boxed, outline, shape_outline, outline_color, outline_width, text_placement, font_family, font_size } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(4.0);
                     let key = style_key(*style);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
-                    svg.push_str(&skin_arrow(&[*start, *end], &tokens.stroke_color, sw, *arrow_skin, key, filter_attr)
-                        .unwrap_or_else(|| classic_arrow(&[*start, *end], None, &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr)));
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    let body_outline = shape_outline.then(|| (outline_color.as_str(), outline_width.unwrap_or(2.0)));
+                    svg.push_str(&skin_arrow(&[*start, *end], &tokens.stroke_color, sw, *arrow_skin, key, filter_attr, body_outline)
+                        .unwrap_or_else(|| classic_arrow(&[*start, *end], None, &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr, body_outline)));
 
                     if let Some(txt) = text {
                         if !txt.trim().is_empty() {
@@ -499,25 +573,30 @@ impl SvgRenderer {
                             let box_y = cy - pill_h / 2.0;
 
                             if *boxed {
-                                let stroke_color = if *outline { "#ffffff" } else { tokens.stroke_color };
+                                let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
+                                let box_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
                                 svg.push_str(&format!(
                                     r#"  <g{}>
-    <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="1.5"/>
+    <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}"/>
     <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
   </g>
 "#,
                                     filter_attr,
                                     box_x, box_y, pill_w, pill_h, rx, ry,
-                                    tokens.fill_color, stroke_color,
+                                    tokens.fill_color, stroke_color, box_stroke_width,
                                     cx, cy,
-                                    tokens.text_color, self.theme.font_family, font_size,
+                                    tokens.text_color, resolved_font_family, font_size,
                                     escaped
                                 ));
                             } else {
                                 let outline_attr = if *outline {
-                                    r##" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" paint-order="stroke fill""##
+                                    format!(
+                                        r#" stroke="{}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill""#,
+                                        outline_color,
+                                        outline_width.unwrap_or(1.8)
+                                    )
                                 } else {
-                                    ""
+                                    String::new()
                                 };
                                 svg.push_str(&format!(
                                     r#"  <g{}>
@@ -526,7 +605,7 @@ impl SvgRenderer {
 "#,
                                     filter_attr,
                                     cx, cy,
-                                    tokens.stroke_color, self.theme.font_family, font_size,
+                                    tokens.stroke_color, resolved_font_family, font_size,
                                     outline_attr,
                                     escaped
                                 ));
@@ -534,7 +613,7 @@ impl SvgRenderer {
                         }
                     }
                 }
-                ResolvedAnnotation::BezierArrow { start, control, end, style, shadow, stroke_width, line_style, arrowhead, arrow_skin, .. } => {
+                ResolvedAnnotation::BezierArrow { start, control, end, style, shadow, stroke_width, line_style, arrowhead, arrow_skin, shape_outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(4.0);
                     let key = style_key(*style);
@@ -545,8 +624,9 @@ impl SvgRenderer {
                         Point::new(inv * inv * start.x + 2.0 * inv * t * control.x + t * t * end.x,
                                    inv * inv * start.y + 2.0 * inv * t * control.y + t * t * end.y)
                     }).collect();
-                    svg.push_str(&skin_arrow(&points, &tokens.stroke_color, sw, *arrow_skin, key, filter_attr)
-                        .unwrap_or_else(|| classic_arrow(&points, Some(*control), &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr)));
+                    let body_outline = shape_outline.then(|| (outline_color.as_str(), outline_width.unwrap_or(2.0)));
+                    svg.push_str(&skin_arrow(&points, &tokens.stroke_color, sw, *arrow_skin, key, filter_attr, body_outline)
+                        .unwrap_or_else(|| classic_arrow(&points, Some(*control), &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr, body_outline)));
                 }
                 _ => {}
             }
@@ -555,33 +635,60 @@ impl SvgRenderer {
         // Layer 3: Labels, Callouts, Badges, Pins (Foremost layer)
         for (annotation_index, ann) in scene.annotations.iter().enumerate() {
             match ann {
-                ResolvedAnnotation::Label { box_rect, text, style, shadow, outline } => {
+                ResolvedAnnotation::Label { box_rect, text, font_family, font_size, style, shadow, boxed, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
-                    let escaped = multiline_text(text, box_rect.center_x(), self.theme.font_size);
+                    let escaped = multiline_text(text, box_rect.center_x(), *font_size);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
-                    let stroke_color = if *outline { "#ffffff" } else { tokens.stroke_color };
+                    let resolved_font_family = self.font_family(font_family.as_deref());
 
-                    svg.push_str(&format!(
-                        r#"  <g{}>
-    <rect data-label-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="1.5"/>
+                    if *boxed {
+                        let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
+                        let box_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
+                        svg.push_str(&format!(
+                            r#"  <g{}>
+    <rect data-label-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}"/>
     <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
   </g>
 "#,
-                        filter_attr,
-                        box_rect.x, box_rect.y, box_rect.width, box_rect.height,
-                        self.theme.corner_radius, self.theme.corner_radius,
-                        tokens.fill_color, stroke_color,
-                        box_rect.center_x(), box_rect.center_y(),
-                        tokens.text_color, self.theme.font_family, self.theme.font_size,
-                        escaped
-                    ));
+                            filter_attr,
+                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
+                            self.theme.corner_radius, self.theme.corner_radius,
+                            tokens.fill_color, stroke_color, box_stroke_width,
+                            box_rect.center_x(), box_rect.center_y(),
+                            tokens.text_color, resolved_font_family, font_size,
+                            escaped
+                        ));
+                    } else {
+                        let outline_attr = if *outline {
+                            format!(
+                                r#" stroke="{}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill""#,
+                                outline_color,
+                                outline_width.unwrap_or(1.8)
+                            )
+                        } else {
+                            String::new()
+                        };
+                        svg.push_str(&format!(
+                            r#"  <g{}>
+    <rect data-label-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" fill="none" stroke="none"/>
+    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central"{}>{}</text>
+  </g>
+"#,
+                            filter_attr,
+                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
+                            box_rect.center_x(), box_rect.center_y(),
+                            tokens.stroke_color, resolved_font_family, font_size,
+                            outline_attr,
+                            escaped
+                        ));
+                    }
                 }
-                ResolvedAnnotation::Callout { box_rect, text, arrow_start, arrow_end, style, shadow, outline, .. } => {
+                ResolvedAnnotation::Callout { box_rect, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let key = style_key(*style);
-                    let escaped = multiline_text(text, box_rect.center_x(), self.theme.font_size);
+                    let escaped = multiline_text(text, box_rect.center_x(), *font_size);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
-                    let stroke_color = if *outline { "#ffffff" } else { tokens.stroke_color };
+                    let resolved_font_family = self.font_family(font_family.as_deref());
 
                     // Pointer arrow line
                     svg.push_str(&format!(
@@ -591,37 +698,70 @@ impl SvgRenderer {
                     ));
 
                     // Label Box and Text
-                    svg.push_str(&format!(
-                        r#"  <g{}>
-    <rect data-callout-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="1.5"/>
+                    if *boxed {
+                        let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
+                        let box_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
+                        svg.push_str(&format!(
+                            r#"  <g{}>
+    <rect data-callout-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}"/>
     <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
   </g>
 "#,
-                        filter_attr,
-                        box_rect.x, box_rect.y, box_rect.width, box_rect.height,
-                        self.theme.corner_radius, self.theme.corner_radius,
-                        tokens.fill_color, stroke_color,
-                        box_rect.center_x(), box_rect.center_y(),
-                        tokens.text_color, self.theme.font_family, self.theme.font_size,
-                        escaped
-                    ));
+                            filter_attr,
+                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
+                            self.theme.corner_radius, self.theme.corner_radius,
+                            tokens.fill_color, stroke_color, box_stroke_width,
+                            box_rect.center_x(), box_rect.center_y(),
+                            tokens.text_color, resolved_font_family, font_size,
+                            escaped
+                        ));
+                    } else {
+                        let outline_attr = if *outline {
+                            format!(
+                                r#" stroke="{}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill""#,
+                                outline_color,
+                                outline_width.unwrap_or(1.8)
+                            )
+                        } else {
+                            String::new()
+                        };
+                        svg.push_str(&format!(
+                            r#"  <g{}>
+    <rect data-callout-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" fill="none" stroke="none"/>
+    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central"{}>{}</text>
+  </g>
+"#,
+                            filter_attr,
+                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
+                            box_rect.center_x(), box_rect.center_y(),
+                            tokens.stroke_color, resolved_font_family, font_size,
+                            outline_attr,
+                            escaped
+                        ));
+                    }
                 }
-                ResolvedAnnotation::Badge { center, radius, label, style, shadow, .. } => {
+                ResolvedAnnotation::Badge { center, radius, label, font_family, font_size, style, shadow, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let escaped = escape_xml(label);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    let circle_stroke = if *outline {
+                        format!(r#" stroke="{}" stroke-width="{}""#, outline_color, outline_width.unwrap_or(2.0))
+                    } else {
+                        r#" stroke="none""#.to_string()
+                    };
 
                     svg.push_str(&format!(
-                        r##"  <g{}>
-    <circle data-badge-index="{annotation_index}" cx="{}" cy="{}" r="{}" fill="{}" stroke="#ffffff" stroke-width="2"/>
+                        r#"  <g{}>
+    <circle data-badge-index="{annotation_index}" cx="{}" cy="{}" r="{}" fill="{}"{}/>
     <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="bold" text-anchor="middle" dominant-baseline="central">{}</text>
   </g>
-"##,
+"#,
                         filter_attr,
                         center.x, center.y, radius,
-                        tokens.fill_color,
+                        tokens.fill_color, circle_stroke,
                         center.x, center.y,
-                        tokens.text_color, self.theme.font_family, self.theme.font_size * 0.9,
+                        tokens.text_color, resolved_font_family, font_size,
                         escaped
                     ));
                 }
@@ -629,10 +769,15 @@ impl SvgRenderer {
                     center,
                     radius,
                     label,
+                    font_family,
+                    font_size,
                     arrow_start,
                     arrow_end,
                     style,
                     shadow,
+                    outline,
+                    outline_color,
+                    outline_width,
                     stroke_width,
                     ..
                 } => {
@@ -641,6 +786,12 @@ impl SvgRenderer {
                     let key = style_key(*style);
                     let escaped = escape_xml(label);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    let circle_stroke = if *outline {
+                        format!(r#" stroke="{}" stroke-width="{}""#, outline_color, outline_width.unwrap_or(2.0))
+                    } else {
+                        r#" stroke="none""#.to_string()
+                    };
 
                     // 1. Pointer arrow line connecting badge to target
                     svg.push_str(&format!(
@@ -651,22 +802,23 @@ impl SvgRenderer {
 
                     // 2. Circular step badge
                     svg.push_str(&format!(
-                        r##"  <g{}>
-    <circle data-badge-index="{annotation_index}" cx="{}" cy="{}" r="{}" fill="{}" stroke="#ffffff" stroke-width="2"/>
+                        r#"  <g{}>
+    <circle data-badge-index="{annotation_index}" cx="{}" cy="{}" r="{}" fill="{}"{}/>
     <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="bold" text-anchor="middle" dominant-baseline="central">{}</text>
   </g>
-"##,
+"#,
                         filter_attr,
                         center.x, center.y, radius,
-                        tokens.fill_color,
+                        tokens.fill_color, circle_stroke,
                         center.x, center.y,
-                        tokens.text_color, self.theme.font_family, self.theme.font_size * 0.9,
+                        tokens.text_color, resolved_font_family, font_size,
                         escaped
                     ));
                 }
-                ResolvedAnnotation::Pin { head_center, head_radius, tip, icon, text, text_rect, style, shadow, outline } => {
+                ResolvedAnnotation::Pin { head_center, head_radius, tip, icon, text, font_family, font_size, text_rect, style, shadow, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+                    let resolved_font_family = self.font_family(font_family.as_deref());
 
                     // Compute triangular pointer base perpendicular to the (head_center -> tip) direction
                     let dx = tip.x - head_center.x;
@@ -694,10 +846,15 @@ impl SvgRenderer {
                     ));
 
                     // 2. Circular pin head
+                    let head_stroke = if *outline {
+                        format!(r#" stroke="{}" stroke-width="{}""#, outline_color, outline_width.unwrap_or(2.5))
+                    } else {
+                        r#" stroke="none""#.to_string()
+                    };
                     svg.push_str(&format!(
-                        r##"    <circle cx="{}" cy="{}" r="{}" fill="{}" stroke="#ffffff" stroke-width="2.5"/>
-"##,
-                        head_center.x, head_center.y, head_radius, tokens.fill_color
+                        r#"    <circle cx="{}" cy="{}" r="{}" fill="{}"{}/>
+"#,
+                        head_center.x, head_center.y, head_radius, tokens.fill_color, head_stroke
                     ));
 
                     // 3. Icon / Symbol inside the pin head
@@ -706,54 +863,61 @@ impl SvgRenderer {
                         svg.push_str(&format!(
                             r#"    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="bold" text-anchor="middle" dominant-baseline="central">{}</text>
 "#,
-                            head_center.x, head_center.y, tokens.text_color, self.theme.font_family, head_radius * 0.95, escaped_icon
+                            head_center.x, head_center.y, tokens.text_color, resolved_font_family, head_radius * 0.95, escaped_icon
                         ));
                     }
 
                     // 4. Linked text pill
                     if let (Some(txt), Some(tr)) = (text, text_rect) {
                         let escaped_text = escape_xml(txt);
-                        let stroke_color = if *outline { "#ffffff" } else { tokens.stroke_color };
+                        let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
+                        let pill_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
                         svg.push_str(&format!(
-                            r##"    <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="#1e293b" stroke="{}" stroke-width="1.5"/>
+                            r##"    <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="#1e293b" stroke="{}" stroke-width="{}"/>
     <text x="{}" y="{}" fill="#ffffff" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
 "##,
                             tr.x, tr.y, tr.width, tr.height, self.theme.corner_radius, self.theme.corner_radius,
-                            stroke_color,
-                            tr.center_x(), tr.center_y(), self.theme.font_family, self.theme.font_size,
+                            stroke_color, pill_stroke_width,
+                            tr.center_x(), tr.center_y(), resolved_font_family, font_size,
                             escaped_text
                         ));
                     }
 
                     svg.push_str("  </g>\n");
                 }
-                ResolvedAnnotation::BezierArrow { text, text_rect, style, shadow, outline, boxed, font_size, .. } => {
+                ResolvedAnnotation::BezierArrow { text, text_rect, style, shadow, outline, outline_color, outline_width, boxed, font_family, font_size, .. } => {
                     if let (Some(txt), Some(tr)) = (text, text_rect) {
                         let tokens = self.theme.tokens_for(*style);
                         let escaped = escape_xml(txt);
                         let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+                        let resolved_font_family = self.font_family(font_family.as_deref());
 
                         if *boxed {
-                            let stroke_color = if *outline { "#ffffff" } else { tokens.stroke_color };
+                            let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
+                            let box_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
                             svg.push_str(&format!(
                                 r#"  <g{}>
-    <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="1.5"/>
+    <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}"/>
     <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
   </g>
 "#,
                                 filter_attr,
                                 tr.x, tr.y, tr.width, tr.height,
                                 self.theme.corner_radius, self.theme.corner_radius,
-                                tokens.fill_color, stroke_color,
+                                tokens.fill_color, stroke_color, box_stroke_width,
                                 tr.center_x(), tr.center_y(),
-                                tokens.text_color, self.theme.font_family, font_size,
+                                tokens.text_color, resolved_font_family, font_size,
                                 escaped
                             ));
                         } else {
                             let outline_attr = if *outline {
-                                r##" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" paint-order="stroke fill""##
+                                format!(
+                                    r#" stroke="{}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill""#,
+                                    outline_color,
+                                    outline_width.unwrap_or(1.8)
+                                )
                             } else {
-                                ""
+                                String::new()
                             };
                             svg.push_str(&format!(
                                 r#"  <g{}>
@@ -762,7 +926,7 @@ impl SvgRenderer {
 "#,
                                 filter_attr,
                                 tr.center_x(), tr.center_y(),
-                                tokens.stroke_color, self.theme.font_family, font_size,
+                                tokens.stroke_color, resolved_font_family, font_size,
                                 outline_attr,
                                 escaped
                             ));
@@ -913,6 +1077,9 @@ mod tests {
         let scene = Scene {
             canvas: Canvas { width: 1920, height: 1080 },
             shadow: true,
+            outline: None,
+            outline_color: None,
+            outline_width: None,
             annotations: vec![],
             hidden_annotations: vec![],
             uimap: None,
@@ -941,7 +1108,7 @@ mod tests {
     fn tapered_arrow_size_tracks_stroke_width_instead_of_arrow_length() {
         for width in [2.0_f64, 4.0, 8.0, 16.0] {
             for length in [100.0, 400.0, 1000.0] {
-                let svg = skin_arrow(&[Point::new(0.0, 0.0), Point::new(length, 0.0)], "red", width, ArrowSkin::Bold, "primary", "").unwrap();
+                let svg = skin_arrow(&[Point::new(0.0, 0.0), Point::new(length, 0.0)], "red", width, ArrowSkin::Bold, "primary", "", None).unwrap();
                 let path = svg.split("d=\"").nth(1).unwrap().split('"').next().unwrap();
                 let numbers: Vec<f64> = path.split_whitespace().filter_map(|token| token.parse().ok()).collect();
                 let half_height = numbers.chunks_exact(2).map(|pair| pair[1].abs()).fold(0.0_f64, f64::max);
@@ -1203,5 +1370,41 @@ mod tests {
         // Text should have paint-order stroke fill
         assert!(svg.contains("paint-order=\"stroke fill\""));
         assert!(svg.contains("#ea1a65")); // Pink
+    }
+
+    #[test]
+    fn test_render_extended_outline_options_and_unboxed_text() {
+        let json = r##"{
+            "canvas": {"width": 900, "height": 600},
+            "outline_color": "#000000",
+            "outline_width": 3.0,
+            "annotations": [
+                {"type": "rect", "target": [20, 20, 120, 60], "outline": true},
+                {"type": "circle", "target": [180, 20, 80, 80]},
+                {"type": "badge", "target": [300, 20, 40, 40], "step": 1, "outline": false},
+                {"type": "badge", "target": [380, 20, 40, 40], "step": 2, "outline": true, "outline_color": "#ffee00", "outline_width": 4.0},
+                {"type": "label", "target": [20, 160, 80, 30], "text": "Bare Label", "box": false, "outline": true},
+                {"type": "callout", "target": [220, 160, 80, 30], "text": "Bare Callout", "box": false, "outline": true, "outline_color": "#112233", "outline_width": 2.5},
+                {"type": "arrow", "start": [400, 200], "end": [600, 200], "outline": true},
+                {"type": "divider", "target": [20, 320, 200, 4], "outline": true},
+                {"type": "bullseye", "target": [300, 320, 60, 60], "outline": true}
+            ]
+        }"##;
+        let svg = render_from_json(json).unwrap();
+        // Rect, divider, bullseye halos enabled; circle has no halo by default
+        assert!(svg.contains(r##"<rect data-outline-halo="true" x="20" y="20" width="120" height="60" fill="none" stroke="#000000""##));
+        assert!(!svg.contains(r#"<ellipse data-outline-halo="true""#));
+        assert!(svg.contains(r##"<line data-outline-halo="true" x1="20" y1="322" x2="220" y2="322" stroke="#000000""##));
+        assert!(svg.contains(r##"<circle data-outline-halo="true""##));
+        // Arrow halo enabled when outline: true
+        assert!(svg.contains(r#"class="classic-arrow-halo""#));
+        assert!(svg.contains(r#"class="classic-arrow-head-halo""#));
+        // Badge 1 has outline: false -> stroke="none", Badge 2 has custom yellow 4px border
+        assert!(svg.contains(r#"data-badge-index="2""#));
+        assert!(svg.contains(r#"stroke="none""#));
+        assert!(svg.contains(r##"stroke="#ffee00" stroke-width="4""##));
+        // Unboxed label & callout use paint-order stroke fill with custom colors/widths
+        assert!(svg.contains(r##"stroke="#000000" stroke-width="3" stroke-linejoin="round" paint-order="stroke fill">Bare Label"##));
+        assert!(svg.contains(r##"stroke="#112233" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke fill">Bare Callout"##));
     }
 }
