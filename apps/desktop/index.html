@@ -106,6 +106,14 @@
     <main id="editor-view" class="workspace" style="display: none;">
       <!-- Left Tool Palette -->
       <aside class="palette-panel">
+        <div class="theme-panel">
+          <div class="theme-panel-header">
+            <span class="panel-title" style="margin:0;">🎨 テーマ</span>
+            <div id="theme-swatches" class="theme-swatches" role="group" aria-label="テーマのクイックカラー"></div>
+          </div>
+          <select id="theme-select" class="form-control theme-select" aria-label="テーマ選択" title="テーマを切り替えると配色・フォント・各マークの標準スタイルが一括変更されます"></select>
+          <button type="button" id="btn-apply-theme-all" class="btn btn-sm theme-apply-btn" title="現在のテーマのスタイルをキャンバス上の既存マークすべてに適用">✨ 既存マークに適用</button>
+        </div>
         <div class="panel-title">マークツール</div>
         <div class="tool-list">
           <button class="tool-btn active" data-type="select" title="選択・ハンドル操作モード">
@@ -122,8 +130,8 @@
           <button class="tool-btn" data-type="callout" title="引出線付きコールアウト">
             💬 コールアウト
           </button>
-          <button class="tool-btn" data-type="label" title="テキストラベル">
-            🏷️ ラベル
+          <button class="tool-btn" data-type="text" title="自由配置テキスト（枠なし・見出し・マーカー・付箋・タグ・スタンプ等）">
+            🅃 テキスト
           </button>
           <button class="tool-btn" data-type="badge" title="番号バッジ（矢印・対象枠を切り替え）">
             ❶ 番号バッジ

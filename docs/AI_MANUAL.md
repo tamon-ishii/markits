@@ -265,14 +265,20 @@ markits annotate screenshot.png \
 ```
 
 Arguments:
-- `--target <TARGET>`: UI element name (`"保存"`), role prefix (`"button:保存"`), or `x,y,w,h` (`100,50,80,32`).
-- `--mark <TYPE>`: `pin` (default), `rect`, `rounded-rect`, `callout`, `arrow`, `step-arrow`, `badge`, `spotlight`, `bullseye`.
+- `--target <TARGET>`: UI element name (`"保存"`), role prefix (`"button:保存"`), `[x,y,w,h]` (`"[100,50,80,32]"`), or `[x,y]` for `--mark text`.
+- `--mark <TYPE>`: `pin` (default), `rect`, `rounded-rect`, `circle`, `callout`, `arrow`, `bezier-arrow`, `step-arrow`, `badge`, `label`, `text`, `mosaic`, `spotlight`, `bullseye`, `divider`.
+- `--theme <THEME>`: `standard`, `sketch`, `pop`, `minimal`, `manual`, `pastel`, `cyber`, `retro`, `blueprint`, `highlighter`.
+- `--skin <SKIN>`: Visual skin for the mark (sets `arrow_skin` on arrows, `skin` on shapes/callouts/labels/text/badges/mosaics/spotlights).
+- `--target-skin <SHAPE_SKIN>`: Target rectangle skin for `callout` and `badge` (`classic`, `sketch`, `double`, `bracket`, `marker`, `neon`, `tape`, `stamp`, `hatched`).
+- `--align <ALIGN>`: Text alignment for `--mark text`: `left`, `center`, `right`.
 - `--step <NUMBER>`: Number shown by `badge` or `step-arrow` (for example, `--step 1`).
-- `--text <STRING>`: Optional label text.
+- `--text <STRING>`: Optional label or text content.
 - `--style <STYLE>`: `primary` (default), `secondary`, `warning`, `danger`, `info`, `step`, `pink`.
 - `--uimap <PATH>`: Optional external UIMap file: accepts either a `.json` file or an existing `.png` image with embedded metadata.
 - `--crop`: Auto-crop output image to the bounding box enclosing all annotations.
 - `--crop-margin <PIXELS>`: Margin around annotation bounding box when cropping (default: `32`).
+
+The same `--theme`, `--skin`, `--target-skin`, and `--align` flags also work on `markits capture --target ...`. Use `--theme <THEME>` on `markits render` and `markits annotate-batch` (or `"theme"` / `"skin"` / `"target_skin"` / `"align"` / `"fill_style"` inside `--template` JSON).
 
 ### Natural-language UIMap example
 
@@ -316,12 +322,38 @@ If coordinates are used directly, `target` is `[x, y, width, height]` in image p
 | Pin tag with icon/text | `{"type":"pin","target":"保存","text":"Click here"}` |
 | Add a callout with pointer | `{"type":"callout","target":"保存","text":"Explanation","outline":false}` |
 | Add a label only | `{"type":"label","target":"保存","text":"Explanation","outline":false}` |
-| Number a step | `{"type":"badge","target":"保存","step":1}` |
+| Add free-placed text | `{"type":"text","at":[120,80],"text":"Title","skin":"heading","align":"center"}` |
+| Number a step | `{"type":"badge","target":"保存","step":1,"target_box":true,"target_skin":"bracket"}` |
 | Number with arrow | `{"type":"step-arrow","target":"保存","step":1}` |
-| Dim outside a region | `{"type":"spotlight","target":"保存"}` |
+| Dim outside a region | `{"type":"spotlight","target":"保存","skin":"glow"}` |
+| Hide sensitive region | `{"type":"mosaic","target":"保存","skin":"frosted"}` |
 | High-level click instruction | `{"type":"instruction","action":"click","target":"保存","text":"Click here"}` |
 
-Other supported types: `pin`, `arrow`, `bezier-arrow`, `bullseye`, `divider`. `arrow` and `bezier-arrow` support text labels (`"text":"Label"`) with `"text_placement": "middle"` (default) or `"end"`. `middle` uses the shaft center as its anchor and moves the label clear of the line according to its bounds and arrow direction. `end` places it beyond the tail, on the side without the triangular head. For Bezier arrows, `position` controls the side used for a centered label.
+Other supported types: `pin`, `arrow`, `bezier-arrow`, `circle`, `bullseye`, `divider`. `arrow` and `bezier-arrow` support text labels (`"text":"Label"`) with `"text_placement": "middle"` (default) or `"end"`. `middle` uses the shaft center as its anchor and moves the label clear of the line according to its bounds and arrow direction. `end` places it beyond the tail, on the side without the triangular head. For Bezier arrows, `position` controls the side used for a centered label.
+
+## Themes & Mark Skins (`markits themes`)
+
+Run `markits themes` (or `markits themes --json`) to list all available themes and skins from the installed binary.
+
+- **Top-level `"theme"` presets**: `standard`, `sketch`, `pop`, `minimal`, `manual`, `pastel`, `cyber`, `retro`, `blueprint`, `highlighter`. Setting `"theme"` switches the 7-color semantic palette, default font family, corner radius, and spotlight backdrop.
+- **Arrow skins (`arrow_skin`)**: `classic`, `sketch`, `bold`, `fat`, `block`, `block-3d`, `wavy`, `zigzag`, `loop`, `chevron`, `double`, `feathered`, `brush`, `elbow`.
+- **Shape & target-box skins (`skin` on `rect`/`rounded-rect`/`circle`, `target_skin` on `callout`/`badge`)**: `classic`, `sketch`, `double`, `bracket`, `marker`, `neon`, `tape`, `stamp`, `hatched`.
+- **Callout skins (`skin`)**: `classic`, `sketch`, `speech`, `cloud`, `sticky`, `pill`, `cyber`, `minimal`.
+- **Text skins (`skin` on `text`)**: `plain`, `heading`, `marker`, `underline`, `box`, `sketch-box`, `pill`, `tag`, `ribbon`, `sticky`, `outlined`, `cyber`, `stamp`, `sticker`, `neon` (with `align`: `left`, `center`, `right`).
+- **Badge skins (`skin`)**: `classic`, `sketch`, `ring`, `square`, `hexagon`, `diamond`, `ribbon`, `double-ring`.
+- **Mosaic skins (`skin`)**: `pixel`, `blur`, `solid`, `frosted`, `hatched`, `dots`.
+- **Spotlight skins (`skin`)**: `classic`, `glow`, `dashed-frame`, `bracket-frame`, `vignette`, `warm`.
+
+```json
+{
+  "theme": "sketch",
+  "annotations": [
+    {"type": "rect", "target": [40, 40, 180, 70], "skin": "sketch", "style": "danger"},
+    {"type": "callout", "target": [40, 40, 180, 70], "text": "Check here", "skin": "sketch", "target_skin": "sketch"},
+    {"type": "text", "at": [40, 150], "text": "Hand-drawn note", "skin": "underline", "align": "left"}
+  ]
+}
+```
 
 ## Reuse targets
 

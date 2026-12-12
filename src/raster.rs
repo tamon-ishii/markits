@@ -468,33 +468,83 @@ pub fn render_composed_png_bytes(
     render_composed_png_bytes_with_crop(json, image_bytes, None)
 }
 
-// Average each block from the original image so overlapping marks remain stable.
+// Apply mosaic/blur effects from the original image so overlapping marks remain stable.
 fn apply_mosaics(source: &DynamicImage, scene: &Scene) -> image::RgbaImage {
     let original = source.to_rgba8();
     let mut output = original.clone();
     for annotation in &scene.visible_scene().annotations {
-        let crate::model::Annotation::Mosaic { target, block_size, .. } = annotation else { continue };
+        let crate::model::Annotation::Mosaic { target, skin, block_size, .. } = annotation else { continue };
         let block_size = block_size.unwrap_or(12).clamp(2, 64);
         let left = target.x.floor().clamp(0.0, source.width() as f64) as u32;
         let top = target.y.floor().clamp(0.0, source.height() as f64) as u32;
         let right = (target.x + target.width).ceil().clamp(0.0, source.width() as f64) as u32;
         let bottom = (target.y + target.height).ceil().clamp(0.0, source.height() as f64) as u32;
-        for y in (top..bottom).step_by(block_size as usize) {
-            for x in (left..right).step_by(block_size as usize) {
-                let end_x = (x + block_size).min(right);
-                let end_y = (y + block_size).min(bottom);
-                let mut sum = [0u64; 4];
-                for py in y..end_y {
-                    for px in x..end_x {
-                        for (channel, value) in original.get_pixel(px, py).0.iter().enumerate() {
-                            sum[channel] += *value as u64;
+        if left >= right || top >= bottom { continue; }
+        match skin {
+            crate::model::MosaicSkin::Pixel => {
+                for y in (top..bottom).step_by(block_size as usize) {
+                    for x in (left..right).step_by(block_size as usize) {
+                        let end_x = (x + block_size).min(right);
+                        let end_y = (y + block_size).min(bottom);
+                        let mut sum = [0u64; 4];
+                        for py in y..end_y {
+                            for px in x..end_x {
+                                for (channel, value) in original.get_pixel(px, py).0.iter().enumerate() {
+                                    sum[channel] += *value as u64;
+                                }
+                            }
+                        }
+                        let count = u64::from((end_x - x) * (end_y - y));
+                        let color = image::Rgba(sum.map(|value| (value / count) as u8));
+                        for py in y..end_y {
+                            for px in x..end_x { output.put_pixel(px, py, color); }
                         }
                     }
                 }
-                let count = u64::from((end_x - x) * (end_y - y));
-                let color = image::Rgba(sum.map(|value| (value / count) as u8));
-                for py in y..end_y {
-                    for px in x..end_x { output.put_pixel(px, py, color); }
+            }
+            crate::model::MosaicSkin::Blur | crate::model::MosaicSkin::Frosted => {
+                let radius = (block_size / 2).clamp(2, 16) as i32;
+                let w = (right - left) as usize;
+                let h = (bottom - top) as usize;
+                let mut temp = vec![[0u8; 4]; w * h];
+                // Horizontal pass
+                for ry in 0..h {
+                    let sy = top + ry as u32;
+                    for rx in 0..w {
+                        let sx = left + rx as u32;
+                        let x0 = (sx as i32 - radius).max(left as i32) as u32;
+                        let x1 = (sx as i32 + radius).min(right as i32 - 1) as u32;
+                        let mut sum = [0u32; 4];
+                        let count = x1 - x0 + 1;
+                        for px in x0..=x1 {
+                            let p = original.get_pixel(px, sy).0;
+                            for c in 0..4 { sum[c] += p[c] as u32; }
+                        }
+                        temp[ry * w + rx] = sum.map(|v| (v / count) as u8);
+                    }
+                }
+                // Vertical pass
+                for rx in 0..w {
+                    for ry in 0..h {
+                        let y0 = (ry as i32 - radius).max(0) as usize;
+                        let y1 = (ry as i32 + radius).min(h as i32 - 1) as usize;
+                        let mut sum = [0u32; 4];
+                        let count = (y1 - y0 + 1) as u32;
+                        for py in y0..=y1 {
+                            let p = temp[py * w + rx];
+                            for c in 0..4 { sum[c] += p[c] as u32; }
+                        }
+                        output.put_pixel(left + rx as u32, top + ry as u32, image::Rgba(sum.map(|v| (v / count) as u8)));
+                    }
+                }
+            }
+            crate::model::MosaicSkin::Solid | crate::model::MosaicSkin::Hatched | crate::model::MosaicSkin::Dots => {
+                // Opaque SVG skin covers this region; also redact underlying pixels.
+                let redact = image::Rgba([17, 24, 39, 255]);
+                for py in top..bottom {
+                    for px in left..right {
+                        output.put_pixel(px, py, redact);
+                    }
                 }
             }
         }
@@ -575,8 +625,9 @@ fn render_composed_png_bytes_internal(
         "font-family=\"{}\"",
         renderer::escape_xml(&options.font_family)
     );
+    let active_theme_font = Theme::from_id(scene.theme.unwrap_or_default()).font_family;
     let composed = composed.replace(
-        &format!("font-family=\"{}\"", Theme::default().font_family),
+        &format!("font-family=\"{}\"", active_theme_font),
         &rendered_font,
     );
     let tree = usvg::Tree::from_str(&composed, &options)?;

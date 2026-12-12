@@ -288,6 +288,7 @@ pub fn prepare(json_str: &str) -> Result<PreparedInput> {
     for key in object.keys() {
         if ![
             "canvas",
+            "theme",
             "shadow",
             "outline",
             "outline_color",

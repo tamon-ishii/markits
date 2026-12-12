@@ -6,7 +6,7 @@ export function importAnnotations(raw: unknown, hidden: unknown = []) {
   const hiddenSet = new Set(Array.isArray(hidden) ? hidden : []);
   if (!Array.isArray(raw)) return { annotations, hidden_annotations };
   const aliases: Record<string, string> = { rounded_rect: 'rounded-rect', ellipse: 'circle', step_arrow: 'step-arrow' };
-  const supported = new Set(['arrow', 'bezier-arrow', 'step-arrow', 'badge', 'label', 'callout', 'rect', 'rounded-rect', 'circle', 'mosaic', 'spotlight']);
+  const supported = new Set(['arrow', 'bezier-arrow', 'step-arrow', 'badge', 'label', 'text', 'callout', 'rect', 'rounded-rect', 'circle', 'mosaic', 'spotlight']);
   raw.forEach((value, index) => {
     if (!value || typeof value !== 'object' || typeof value.type !== 'string') return;
     const type = aliases[value.type] ?? value.type;

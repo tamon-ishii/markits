@@ -458,7 +458,14 @@ body.editor-view-active #toolbar-settings {
 .layer-row.dragging { opacity: 0.45; }
 .layer-row.drag-over { border-top: 2px solid var(--primary); }
 .layer-drag-handle { cursor: grab; color: var(--text-muted); font-size: 11px; padding: 2px 3px; user-select: none; }
-.layer-select { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-select { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; overflow: hidden; }
+.layer-thumb { flex: 0 0 32px; width: 32px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); padding: 2px; box-sizing: border-box; }
+.layer-thumb-svg { width: 100%; height: 100%; display: block; }
+.layer-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-defaults-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 8px 10px; margin-bottom: 12px; border-radius: 8px; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); }
+.tool-defaults-badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; color: #93c5fd; margin-bottom: 2px; }
+.tool-defaults-title { font-size: 13px; font-weight: 700; color: var(--text-main); }
+.tool-defaults-hint { font-size: 11px; color: var(--text-muted); margin-top: 2px; line-height: 1.35; }
 .layer-action, .layer-select { border: 0; background: transparent; color: var(--text-main); cursor: pointer; padding: 4px; border-radius: 4px; font-size: 12px; }
 .layer-action:hover, .layer-select:hover { background: var(--bg-hover); }
 .layer-action:disabled { opacity: 0.3; cursor: default; }
@@ -1341,9 +1348,10 @@ textarea.form-control {
 .mark-style-preset { cursor: pointer; border: 1px solid #4b5563; border-radius: 6px; padding: 6px 10px; color: inherit; background: #1f2937; }
 .mark-style-preset.active, .mark-style-preset:hover { border-color: #60a5fa; background: #1e3a8a; }
 
-.arrow-skin-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
-.arrow-skin-option { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 5px 2px; color: var(--text-main); background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px; }
-.arrow-skin-option svg { width: 100%; max-width: 80px; height: 30px; }
+.arrow-skin-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-top: 6px; max-height: 220px; overflow-y: auto; padding-right: 2px; }
+.arrow-skin-option { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 4px 2px; color: var(--text-main); background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; font: inherit; font-size: 10px; }
+.arrow-skin-option svg { width: 100%; max-width: 72px; height: 24px; }
+.arrow-skin-option span { color: var(--text-main); }
 .arrow-skin-option:hover, .arrow-skin-option.active { border-color: var(--primary); background: var(--bg-hover); }
 .arrow-skin-option.active { box-shadow: 0 0 0 1px var(--primary) inset; }
 .arrow-skin-option:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -1470,3 +1478,98 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .recording-panel ol { flex: 1; min-height: 90px; overflow-y: auto; list-style: none; padding: 0 3px 0 0; }
 .recording-panel ol:empty::before { content: attr(data-empty-label); display: block; padding: 24px 16px; color: #899dad; border: 1px dashed #344954; border-radius: 10px; text-align: center; font-size: 12px; line-height: 1.7; }
 .recording-panel li { padding: 11px 13px; margin-bottom: 8px; background: #1c2530; border: 1px solid #2f3e4d; border-radius: 9px; font-size: 12px; line-height: 1.65; }
+
+/* Theme Selector Panel */
+.theme-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.theme-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.theme-swatches {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.theme-swatch-dot {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  display: inline-block;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.theme-swatch-dot:hover {
+  transform: scale(1.25);
+  border-color: #ffffff;
+}
+
+.theme-swatch-dot.active {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+  transform: scale(1.15);
+}
+
+.theme-select {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+.theme-apply-btn {
+  width: 100%;
+  font-size: 11px;
+  padding: 4px 8px;
+  justify-content: center;
+}
+
+/* Generic Mark Skin Chip Grid */
+.skin-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.skin-chip {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-main);
+  font-size: 11px;
+  padding: 6px 4px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.skin-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(148, 163, 184, 0.6);
+}
+
+.skin-chip.active {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: #3b82f6;
+  color: #ffffff;
+  font-weight: 600;
+}

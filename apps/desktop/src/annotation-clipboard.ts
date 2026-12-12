@@ -17,8 +17,13 @@ export function decodeAnnotations(text: string): Annotation[] | null {
       if (!a || typeof a !== 'object') return null;
       if (a.type === 'arrow' || a.type === 'bezier-arrow') {
         if (!point(a.start, 2) || !point(a.end, 2) || (a.type === 'bezier-arrow' && !point(a.control, 2))) return null;
+      } else if (a.type === 'text') {
+        if (typeof a.text !== 'string') return null;
+        if (a.at !== undefined && !point(a.at, 2)) return null;
+        if (a.target !== undefined && (!point(a.target, 4) || a.target[2] <= 0 || a.target[3] <= 0)) return null;
       } else if (['badge', 'step-arrow', 'callout', 'label', 'pin', 'rect', 'rounded-rect', 'circle', 'mosaic', 'spotlight', 'bullseye', 'divider'].includes(a.type)) {
-        if (!point(a.target, 4) || a.target[2] <= 0 || a.target[3] <= 0) return null;
+        const target = (a as any).target;
+        if (!point(target, 4) || target[2] <= 0 || target[3] <= 0) return null;
       } else return null;
       if ((a.type === 'callout' || a.type === 'label') && typeof a.text !== 'string') return null;
       if (a.type === 'label' && a.at !== undefined && !point(a.at, 2)) return null;
