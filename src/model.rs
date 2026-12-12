@@ -291,7 +291,210 @@ pub enum ArrowheadStyle { #[default] Filled, Open }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
-pub enum ArrowSkin { #[default] Classic, Sketch, Bold }
+pub enum ArrowSkin {
+    #[default]
+    Classic,
+    Sketch,
+    Bold,
+    Fat,
+    Block,
+    #[serde(rename = "block-3d", alias = "block3d")]
+    Block3d,
+    Wavy,
+    Zigzag,
+    Loop,
+    Chevron,
+    Double,
+    Feathered,
+    Brush,
+    Elbow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeId {
+    #[default]
+    Standard,
+    Sketch,
+    Pop,
+    Minimal,
+    Manual,
+    Pastel,
+    Cyber,
+    Retro,
+    Blueprint,
+    Highlighter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShapeSkin {
+    #[default]
+    Classic,
+    Sketch,
+    Double,
+    Bracket,
+    Marker,
+    Neon,
+    Tape,
+    Stamp,
+    Hatched,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum CalloutSkin {
+    #[default]
+    Classic,
+    Sketch,
+    Speech,
+    Cloud,
+    Sticky,
+    Pill,
+    Cyber,
+    Minimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum LabelSkin {
+    #[default]
+    Classic,
+    Sketch,
+    Pill,
+    Tag,
+    Ribbon,
+    Sticky,
+    Outlined,
+    Cyber,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextSkin {
+    #[default]
+    Plain,
+    Heading,
+    Marker,
+    Underline,
+    Box,
+    SketchBox,
+    Pill,
+    Tag,
+    Ribbon,
+    Sticky,
+    Outlined,
+    Cyber,
+    Stamp,
+    Sticker,
+    Neon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum BadgeSkin {
+    #[default]
+    Classic,
+    Sketch,
+    Ring,
+    Square,
+    Hexagon,
+    Diamond,
+    Ribbon,
+    DoubleRing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum MosaicSkin {
+    #[default]
+    Pixel,
+    Blur,
+    Solid,
+    Frosted,
+    Hatched,
+    Dots,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpotlightSkin {
+    #[default]
+    Classic,
+    Glow,
+    DashedFrame,
+    BracketFrame,
+    Vignette,
+    Warm,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum MagnifierShape {
+    #[default]
+    Circle,
+    RoundedRect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeycapSkin {
+    #[default]
+    Classic,
+    Dark,
+    Sketch,
+    Flat,
+    Cyber,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum GestureAction {
+    #[default]
+    LeftClick,
+    RightClick,
+    DoubleClick,
+    Drag,
+    Scroll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusKind {
+    #[default]
+    Ok,
+    Ng,
+    Warning,
+    Tip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusSkin {
+    #[default]
+    Badge,
+    Stamp,
+    Pill,
+    Minimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum DimensionSkin {
+    #[default]
+    Classic,
+    Dashed,
+    Blueprint,
+}
 
 fn default_true() -> bool {
     true
@@ -359,6 +562,8 @@ pub enum Annotation {
     Rect {
         target: TargetRect,
         #[serde(default)]
+        skin: ShapeSkin,
+        #[serde(default)]
         line_style: LineStyle,
         #[serde(default)]
         fill_style: FillStyle,
@@ -378,6 +583,8 @@ pub enum Annotation {
     #[serde(alias = "rounded_rect")]
     RoundedRect {
         target: TargetRect,
+        #[serde(default)]
+        skin: ShapeSkin,
         #[serde(default)]
         line_style: LineStyle,
         #[serde(default)]
@@ -403,6 +610,8 @@ pub enum Annotation {
     Circle {
         target: TargetRect,
         #[serde(default)]
+        skin: ShapeSkin,
+        #[serde(default)]
         line_style: LineStyle,
         #[serde(default)]
         fill_style: FillStyle,
@@ -424,6 +633,8 @@ pub enum Annotation {
         #[serde(default)]
         at: Option<Point2D>,
         text: String,
+        #[serde(default)]
+        skin: LabelSkin,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         font_family: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -453,11 +664,42 @@ pub enum Annotation {
         )]
         boxed: Option<bool>,
     },
+    Text {
+        #[serde(default)]
+        target: Option<TargetRect>,
+        #[serde(default)]
+        at: Option<Point2D>,
+        text: String,
+        #[serde(default)]
+        skin: TextSkin,
+        #[serde(default)]
+        align: TextAlign,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default)]
+        max_width: Option<f64>,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+    },
     Callout {
         target: TargetRect,
         #[serde(default = "default_true")]
         target_box: bool,
+        #[serde(default)]
+        target_skin: ShapeSkin,
         text: String,
+        #[serde(default)]
+        skin: CalloutSkin,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         font_family: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -490,7 +732,11 @@ pub enum Annotation {
     Badge {
         target: TargetRect,
         #[serde(default)]
+        skin: BadgeSkin,
+        #[serde(default)]
         target_box: bool,
+        #[serde(default)]
+        target_skin: ShapeSkin,
         #[serde(default)]
         target_style: Option<SemanticStyle>,
         #[serde(default)]
@@ -556,12 +802,16 @@ pub enum Annotation {
     Mosaic {
         target: TargetRect,
         #[serde(default)]
+        skin: MosaicSkin,
+        #[serde(default)]
         block_size: Option<u32>,
         #[serde(default)]
         style: SemanticStyle,
     },
     Spotlight {
         target: TargetRect,
+        #[serde(default)]
+        skin: SpotlightSkin,
         #[serde(default)]
         style: SemanticStyle,
     },
@@ -694,6 +944,175 @@ pub enum Annotation {
         )]
         boxed: Option<bool>,
     },
+    #[serde(alias = "step_callout", alias = "numbered-callout", alias = "numbered_callout")]
+    StepCallout {
+        target: TargetRect,
+        #[serde(default = "default_true")]
+        target_box: bool,
+        #[serde(default)]
+        target_skin: ShapeSkin,
+        #[serde(default)]
+        step: Option<u32>,
+        text: String,
+        #[serde(default)]
+        skin: CalloutSkin,
+        #[serde(default)]
+        badge_skin: BadgeSkin,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default)]
+        max_width: Option<f64>,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        position: PositionHint,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none", alias = "box")]
+        boxed: Option<bool>,
+    },
+    #[serde(alias = "zoom", alias = "loupe")]
+    Magnifier {
+        target: TargetRect,
+        #[serde(default)]
+        at: Option<Point2D>,
+        #[serde(default)]
+        zoom: Option<f64>,
+        #[serde(default)]
+        radius: Option<f64>,
+        #[serde(default)]
+        shape: MagnifierShape,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+    },
+    #[serde(alias = "shortcut", alias = "keys")]
+    Keycap {
+        #[serde(default)]
+        target: Option<TargetRect>,
+        #[serde(default)]
+        at: Option<Point2D>,
+        #[serde(default)]
+        keys: Vec<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        skin: KeycapSkin,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+    },
+    #[serde(alias = "action_icon", alias = "gesture", alias = "click-icon")]
+    ActionIcon {
+        #[serde(default)]
+        target: Option<TargetRect>,
+        #[serde(default)]
+        at: Option<Point2D>,
+        #[serde(default)]
+        end: Option<Point2D>,
+        #[serde(default)]
+        action: GestureAction,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+    },
+    #[serde(alias = "status-stamp", alias = "status_stamp", alias = "check-cross")]
+    Status {
+        #[serde(default)]
+        target: Option<TargetRect>,
+        #[serde(default)]
+        at: Option<Point2D>,
+        #[serde(default)]
+        kind: StatusKind,
+        #[serde(default)]
+        skin: StatusSkin,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+    },
+    #[serde(alias = "measure", alias = "ruler")]
+    Dimension {
+        #[serde(default)]
+        target: Option<TargetRect>,
+        #[serde(default)]
+        start: Option<Point2D>,
+        #[serde(default)]
+        end: Option<Point2D>,
+        #[serde(default)]
+        skin: DimensionSkin,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default)]
+        style: SemanticStyle,
+        #[serde(default)]
+        shadow: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline_width: Option<f64>,
+    },
 }
 
 impl Annotation {
@@ -712,7 +1131,33 @@ impl Annotation {
                     TargetRect::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
                 }
             }
-            Annotation::Rect { target, .. }
+            Annotation::Text { target, at, .. }
+            | Annotation::Keycap { target, at, .. }
+            | Annotation::ActionIcon { target, at, .. }
+            | Annotation::Status { target, at, .. } => {
+                if let Some(t) = target {
+                    *t
+                } else {
+                    let p = at.unwrap_or(Point2D::new(0.0, 0.0));
+                    TargetRect::new(p.x, p.y, 1.0, 1.0)
+                }
+            }
+            Annotation::Dimension { target, start, end, .. } => {
+                if let Some(t) = target {
+                    *t
+                } else {
+                    let s = start.unwrap_or(Point2D::new(0.0, 0.0));
+                    let e = end.unwrap_or(Point2D::new(100.0, 0.0));
+                    let min_x = s.x.min(e.x);
+                    let max_x = s.x.max(e.x);
+                    let min_y = s.y.min(e.y);
+                    let max_y = s.y.max(e.y);
+                    TargetRect::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
+                }
+            }
+            Annotation::StepCallout { target, .. }
+            | Annotation::Magnifier { target, .. }
+            | Annotation::Rect { target, .. }
             | Annotation::RoundedRect { target, .. }
             | Annotation::Circle { target, .. }
             | Annotation::Label { target, .. }
@@ -748,7 +1193,14 @@ impl Annotation {
             | Annotation::RoundedRect { style, .. }
             | Annotation::Circle { style, .. }
             | Annotation::Label { style, .. }
+            | Annotation::Text { style, .. }
             | Annotation::Callout { style, .. }
+            | Annotation::StepCallout { style, .. }
+            | Annotation::Magnifier { style, .. }
+            | Annotation::Keycap { style, .. }
+            | Annotation::ActionIcon { style, .. }
+            | Annotation::Status { style, .. }
+            | Annotation::Dimension { style, .. }
             | Annotation::Badge { style, .. }
             | Annotation::Spotlight { style, .. }
             | Annotation::Mosaic { style, .. }
@@ -765,6 +1217,7 @@ impl Annotation {
             Annotation::Arrow { position, .. }
             | Annotation::Label { position, .. }
             | Annotation::Callout { position, .. }
+            | Annotation::StepCallout { position, .. }
             | Annotation::Badge { position, .. }
             | Annotation::Pin { position, .. }
             | Annotation::StepArrow { position, .. }
@@ -780,7 +1233,14 @@ impl Annotation {
             | Annotation::RoundedRect { shadow, .. }
             | Annotation::Circle { shadow, .. }
             | Annotation::Label { shadow, .. }
+            | Annotation::Text { shadow, .. }
             | Annotation::Callout { shadow, .. }
+            | Annotation::StepCallout { shadow, .. }
+            | Annotation::Magnifier { shadow, .. }
+            | Annotation::Keycap { shadow, .. }
+            | Annotation::ActionIcon { shadow, .. }
+            | Annotation::Status { shadow, .. }
+            | Annotation::Dimension { shadow, .. }
             | Annotation::Badge { shadow, .. }
             | Annotation::Pin { shadow, .. }
             | Annotation::Bullseye { shadow, .. }
@@ -793,7 +1253,14 @@ impl Annotation {
     pub fn outline_override(&self) -> Option<bool> {
         match self {
             Annotation::Label { outline, .. }
+            | Annotation::Text { outline, .. }
             | Annotation::Callout { outline, .. }
+            | Annotation::StepCallout { outline, .. }
+            | Annotation::Magnifier { outline, .. }
+            | Annotation::Keycap { outline, .. }
+            | Annotation::ActionIcon { outline, .. }
+            | Annotation::Status { outline, .. }
+            | Annotation::Dimension { outline, .. }
             | Annotation::Pin { outline, .. }
             | Annotation::Arrow { outline, .. }
             | Annotation::BezierArrow { outline, .. }
@@ -811,7 +1278,14 @@ impl Annotation {
     pub fn outline_color_override(&self) -> Option<&str> {
         match self {
             Annotation::Label { outline_color, .. }
+            | Annotation::Text { outline_color, .. }
             | Annotation::Callout { outline_color, .. }
+            | Annotation::StepCallout { outline_color, .. }
+            | Annotation::Magnifier { outline_color, .. }
+            | Annotation::Keycap { outline_color, .. }
+            | Annotation::ActionIcon { outline_color, .. }
+            | Annotation::Status { outline_color, .. }
+            | Annotation::Dimension { outline_color, .. }
             | Annotation::Pin { outline_color, .. }
             | Annotation::Arrow { outline_color, .. }
             | Annotation::BezierArrow { outline_color, .. }
@@ -829,7 +1303,14 @@ impl Annotation {
     pub fn outline_width_override(&self) -> Option<f64> {
         match self {
             Annotation::Label { outline_width, .. }
+            | Annotation::Text { outline_width, .. }
             | Annotation::Callout { outline_width, .. }
+            | Annotation::StepCallout { outline_width, .. }
+            | Annotation::Magnifier { outline_width, .. }
+            | Annotation::Keycap { outline_width, .. }
+            | Annotation::ActionIcon { outline_width, .. }
+            | Annotation::Status { outline_width, .. }
+            | Annotation::Dimension { outline_width, .. }
             | Annotation::Pin { outline_width, .. }
             | Annotation::Arrow { outline_width, .. }
             | Annotation::BezierArrow { outline_width, .. }
@@ -848,7 +1329,13 @@ impl Annotation {
         match self {
             Annotation::Arrow { font_family, .. }
             | Annotation::Label { font_family, .. }
+            | Annotation::Text { font_family, .. }
             | Annotation::Callout { font_family, .. }
+            | Annotation::StepCallout { font_family, .. }
+            | Annotation::Keycap { font_family, .. }
+            | Annotation::ActionIcon { font_family, .. }
+            | Annotation::Status { font_family, .. }
+            | Annotation::Dimension { font_family, .. }
             | Annotation::Badge { font_family, .. }
             | Annotation::StepArrow { font_family, .. }
             | Annotation::Pin { font_family, .. }
@@ -861,7 +1348,13 @@ impl Annotation {
         match self {
             Annotation::Arrow { font_size, .. }
             | Annotation::Label { font_size, .. }
+            | Annotation::Text { font_size, .. }
             | Annotation::Callout { font_size, .. }
+            | Annotation::StepCallout { font_size, .. }
+            | Annotation::Keycap { font_size, .. }
+            | Annotation::ActionIcon { font_size, .. }
+            | Annotation::Status { font_size, .. }
+            | Annotation::Dimension { font_size, .. }
             | Annotation::Badge { font_size, .. }
             | Annotation::StepArrow { font_size, .. }
             | Annotation::Pin { font_size, .. }
@@ -876,6 +1369,8 @@ impl Annotation {
 #[serde(deny_unknown_fields)]
 pub struct Scene {
     pub canvas: Canvas,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeId>,
     #[serde(default = "default_true")]
     pub shadow: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -938,7 +1433,10 @@ impl Scene {
                     )));
                 }
             }
-            if let Annotation::Label { max_width: Some(width), .. } | Annotation::Callout { max_width: Some(width), .. } = annotation {
+            if let Annotation::Label { max_width: Some(width), .. }
+            | Annotation::Callout { max_width: Some(width), .. }
+            | Annotation::StepCallout { max_width: Some(width), .. }
+            | Annotation::Text { max_width: Some(width), .. } = annotation {
                 if !width.is_finite() || *width < 40.0 {
                     return Err(MarkitsError::Validation(format!("annotations[{idx}].max_width must be a finite number >= 40")));
                 }
@@ -1299,5 +1797,33 @@ mod tests {
 
         let bad_color = r#"{"canvas":{"width":400,"height":300},"annotations":[{"type":"rect","target":[10,10,50,50],"outline_color":"\" onclick=\"x"}]}"#;
         assert!(Scene::from_json(bad_color).is_err());
+    }
+
+    #[test]
+    fn test_theme_and_all_mark_skins_and_text_deserialization() {
+        let json = r#"{
+            "canvas": {"width": 800, "height": 600},
+            "theme": "sketch",
+            "annotations": [
+                {"type": "rect", "target": [10, 10, 100, 60], "skin": "bracket"},
+                {"type": "circle", "target": [120, 10, 60, 60], "skin": "sketch"},
+                {"type": "callout", "target": [200, 10, 80, 40], "text": "Hi", "skin": "cloud"},
+                {"type": "label", "target": [300, 10, 80, 30], "text": "Tag", "skin": "ribbon"},
+                {"type": "text", "at": [400, 50], "text": "Hello\nWorld", "skin": "marker", "align": "center", "font_size": 24},
+                {"type": "badge", "target": [500, 10, 40, 40], "step": 1, "skin": "hexagon"},
+                {"type": "mosaic", "target": [10, 100, 80, 50], "skin": "frosted"},
+                {"type": "spotlight", "target": [120, 100, 120, 80], "skin": "bracket-frame"}
+            ]
+        }"#;
+        let scene = Scene::from_json(json).unwrap();
+        assert_eq!(scene.theme, Some(ThemeId::Sketch));
+        assert!(matches!(&scene.annotations[0], Annotation::Rect { skin: ShapeSkin::Bracket, .. }));
+        assert!(matches!(&scene.annotations[1], Annotation::Circle { skin: ShapeSkin::Sketch, .. }));
+        assert!(matches!(&scene.annotations[2], Annotation::Callout { skin: CalloutSkin::Cloud, .. }));
+        assert!(matches!(&scene.annotations[3], Annotation::Label { skin: LabelSkin::Ribbon, .. }));
+        assert!(matches!(&scene.annotations[4], Annotation::Text { skin: TextSkin::Marker, align: TextAlign::Center, font_size: Some(24.0), .. }));
+        assert!(matches!(&scene.annotations[5], Annotation::Badge { skin: BadgeSkin::Hexagon, .. }));
+        assert!(matches!(&scene.annotations[6], Annotation::Mosaic { skin: MosaicSkin::Frosted, .. }));
+        assert!(matches!(&scene.annotations[7], Annotation::Spotlight { skin: SpotlightSkin::BracketFrame, .. }));
     }
 }

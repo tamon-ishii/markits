@@ -1,4 +1,9 @@
-use crate::model::{Annotation, ArrowSkin, ArrowTextPlacement, ArrowheadStyle, Canvas, FillStyle, LineStyle, PositionHint, Scene, SemanticStyle, TargetRect};
+use crate::model::{
+    Annotation, ArrowSkin, ArrowTextPlacement, ArrowheadStyle, BadgeSkin, CalloutSkin, Canvas,
+    DimensionSkin, FillStyle, GestureAction, KeycapSkin, LabelSkin, LineStyle, MagnifierShape,
+    MosaicSkin, PositionHint, Scene, SemanticStyle, ShapeSkin, SpotlightSkin, StatusKind,
+    StatusSkin, TargetRect, TextAlign, TextSkin,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -475,6 +480,7 @@ pub enum ResolvedAnnotation {
         text_placement: ArrowTextPlacement,
     },
     Rect {
+        skin: ShapeSkin,
         line_style: LineStyle,
         fill_style: FillStyle,
         rect: TargetRect,
@@ -486,6 +492,7 @@ pub enum ResolvedAnnotation {
         stroke_width: Option<f64>,
     },
     RoundedRect {
+        skin: ShapeSkin,
         line_style: LineStyle,
         fill_style: FillStyle,
         rect: TargetRect,
@@ -499,6 +506,7 @@ pub enum ResolvedAnnotation {
         stroke_width: Option<f64>,
     },
     Circle {
+        skin: ShapeSkin,
         line_style: LineStyle,
         fill_style: FillStyle,
         cx: f64,
@@ -513,6 +521,7 @@ pub enum ResolvedAnnotation {
         stroke_width: Option<f64>,
     },
     Label {
+        skin: LabelSkin,
         box_rect: TargetRect,
         text: String,
         font_family: Option<String>,
@@ -524,7 +533,22 @@ pub enum ResolvedAnnotation {
         outline_color: String,
         outline_width: Option<f64>,
     },
+    Text {
+        skin: TextSkin,
+        align: TextAlign,
+        box_rect: TargetRect,
+        text: String,
+        font_family: Option<String>,
+        font_size: f64,
+        style: SemanticStyle,
+        shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
     Callout {
+        skin: CalloutSkin,
+        target_skin: ShapeSkin,
         target_box: Option<TargetRect>,
         box_rect: TargetRect,
         text: String,
@@ -540,6 +564,8 @@ pub enum ResolvedAnnotation {
         outline_width: Option<f64>,
     },
     Badge {
+        skin: BadgeSkin,
+        target_skin: ShapeSkin,
         center: Point,
         target_box: Option<TargetRect>,
         stroke_width: Option<f64>,
@@ -554,6 +580,8 @@ pub enum ResolvedAnnotation {
         outline_width: Option<f64>,
     },
     StepArrow {
+        skin: BadgeSkin,
+        target_skin: ShapeSkin,
         target_box: Option<TargetRect>,
         center: Point,
         radius: f64,
@@ -570,9 +598,12 @@ pub enum ResolvedAnnotation {
         stroke_width: Option<f64>,
     },
     Mosaic {
+        skin: MosaicSkin,
         target: TargetRect,
+        style: SemanticStyle,
     },
     Spotlight {
+        skin: SpotlightSkin,
         target: TargetRect,
         style: SemanticStyle,
     },
@@ -631,6 +662,92 @@ pub enum ResolvedAnnotation {
         arrowhead: ArrowheadStyle,
         arrow_skin: ArrowSkin,
     },
+    StepCallout {
+        skin: CalloutSkin,
+        badge_skin: BadgeSkin,
+        target_skin: ShapeSkin,
+        target_box: Option<TargetRect>,
+        box_rect: TargetRect,
+        badge_center: Point,
+        badge_radius: f64,
+        step_label: String,
+        text: String,
+        font_family: Option<String>,
+        font_size: f64,
+        arrow_start: Point,
+        arrow_end: Point,
+        style: SemanticStyle,
+        shadow: bool,
+        boxed: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
+    Magnifier {
+        target: TargetRect,
+        lens_center: Point,
+        radius: f64,
+        zoom: f64,
+        shape: MagnifierShape,
+        style: SemanticStyle,
+        shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
+    Keycap {
+        box_rect: TargetRect,
+        keys: Vec<String>,
+        skin: KeycapSkin,
+        font_family: Option<String>,
+        font_size: f64,
+        style: SemanticStyle,
+        shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
+    ActionIcon {
+        center: Point,
+        end: Option<Point>,
+        action: GestureAction,
+        text: Option<String>,
+        size: f64,
+        font_family: Option<String>,
+        font_size: f64,
+        style: SemanticStyle,
+        shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
+    Status {
+        center: Point,
+        kind: StatusKind,
+        skin: StatusSkin,
+        text: Option<String>,
+        size: f64,
+        font_family: Option<String>,
+        font_size: f64,
+        style: SemanticStyle,
+        shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
+    Dimension {
+        start: Point,
+        end: Point,
+        skin: DimensionSkin,
+        label: String,
+        font_family: Option<String>,
+        font_size: f64,
+        style: SemanticStyle,
+        shadow: bool,
+        outline: bool,
+        outline_color: String,
+        outline_width: Option<f64>,
+    },
 }
 
 /// Resolved scene containing all positioned annotations and the canvas.
@@ -648,12 +765,19 @@ impl ResolvedScene {
             | ResolvedAnnotation::RoundedRect { shadow, .. }
             | ResolvedAnnotation::Circle { shadow, .. }
             | ResolvedAnnotation::Label { shadow, .. }
+            | ResolvedAnnotation::Text { shadow, .. }
             | ResolvedAnnotation::Callout { shadow, .. }
             | ResolvedAnnotation::Badge { shadow, .. }
             | ResolvedAnnotation::StepArrow { shadow, .. }
             | ResolvedAnnotation::Pin { shadow, .. }
             | ResolvedAnnotation::Bullseye { shadow, .. }
-            | ResolvedAnnotation::BezierArrow { shadow, .. } => *shadow,
+            | ResolvedAnnotation::BezierArrow { shadow, .. }
+            | ResolvedAnnotation::StepCallout { shadow, .. }
+            | ResolvedAnnotation::Magnifier { shadow, .. }
+            | ResolvedAnnotation::Keycap { shadow, .. }
+            | ResolvedAnnotation::ActionIcon { shadow, .. }
+            | ResolvedAnnotation::Status { shadow, .. }
+            | ResolvedAnnotation::Dimension { shadow, .. } => *shadow,
             _ => false,
         })
     }
@@ -777,8 +901,9 @@ impl LayoutEngine {
             let outline_width = ann.outline_width_override().or(scene.outline_width);
 
             match ann {
-                Annotation::Rect { target, style, stroke_width, line_style, fill_style, .. } => {
+                Annotation::Rect { target, skin, style, stroke_width, line_style, fill_style, .. } => {
                     resolved.push(ResolvedAnnotation::Rect {
+                        skin: *skin,
                         line_style: *line_style,
                         fill_style: *fill_style,
                         rect: *target,
@@ -793,6 +918,7 @@ impl LayoutEngine {
                 }
                 Annotation::RoundedRect {
                     target,
+                    skin,
                     rx,
                     ry,
                     style,
@@ -803,6 +929,7 @@ impl LayoutEngine {
                     let rx_val = rx.unwrap_or(8.0);
                     let ry_val = ry.unwrap_or(8.0);
                     resolved.push(ResolvedAnnotation::RoundedRect {
+                        skin: *skin,
                         line_style: *line_style,
                         fill_style: *fill_style,
                         rect: *target,
@@ -817,8 +944,9 @@ impl LayoutEngine {
                     });
                     occupied_rects.push(*target);
                 }
-                Annotation::Circle { target, style, stroke_width, line_style, fill_style, .. } => {
+                Annotation::Circle { target, skin, style, stroke_width, line_style, fill_style, .. } => {
                     resolved.push(ResolvedAnnotation::Circle {
+                        skin: *skin,
                         line_style: *line_style,
                         fill_style: *fill_style,
                         cx: target.center_x(),
@@ -834,12 +962,17 @@ impl LayoutEngine {
                     });
                     occupied_rects.push(*target);
                 }
-                Annotation::Mosaic { target, .. } => {
-                    resolved.push(ResolvedAnnotation::Mosaic { target: *target });
+                Annotation::Mosaic { target, skin, style, .. } => {
+                    resolved.push(ResolvedAnnotation::Mosaic {
+                        skin: *skin,
+                        target: *target,
+                        style: *style,
+                    });
                     occupied_rects.push(*target);
                 }
-                Annotation::Spotlight { target, style } => {
+                Annotation::Spotlight { target, skin, style } => {
                     resolved.push(ResolvedAnnotation::Spotlight {
+                        skin: *skin,
                         target: *target,
                         style: *style,
                     });
@@ -848,6 +981,7 @@ impl LayoutEngine {
                     target,
                     at,
                     text,
+                    skin,
                     font_family,
                     font_size,
                     max_width,
@@ -870,6 +1004,7 @@ impl LayoutEngine {
                     let box_rect = at.map(|point| TargetRect::new(point.x, point.y, dim.width, dim.height)).unwrap_or(best.rect);
                     occupied_rects.push(box_rect);
                     resolved.push(ResolvedAnnotation::Label {
+                        skin: *skin,
                         box_rect,
                         text: wrapped,
                         font_family: font_family.clone(),
@@ -882,10 +1017,54 @@ impl LayoutEngine {
                         outline_width,
                     });
                 }
+                Annotation::Text {
+                    target,
+                    at,
+                    text,
+                    skin,
+                    align,
+                    font_family,
+                    font_size,
+                    max_width,
+                    style,
+                    ..
+                } => {
+                    let resolved_font_size = font_size.unwrap_or(20.0);
+                    let wrapped = if let Some(mw) = max_width {
+                        wrap_text(text, resolved_font_size, *mw)
+                    } else {
+                        text.clone()
+                    };
+                    let dim = estimate_text_dimensions(&wrapped, resolved_font_size);
+                    let origin = if let Some(p) = at {
+                        *p
+                    } else if let Some(t) = target {
+                        crate::model::Point2D::new(t.x, t.y)
+                    } else {
+                        crate::model::Point2D::new(40.0, 40.0)
+                    };
+                    let box_rect = TargetRect::new(origin.x, origin.y, dim.width, dim.height);
+                    occupied_rects.push(box_rect);
+                    resolved.push(ResolvedAnnotation::Text {
+                        skin: *skin,
+                        align: *align,
+                        box_rect,
+                        text: wrapped,
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
+                        style: *style,
+                        shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
                 Annotation::Callout {
                     target,
                     target_box,
+                    target_skin,
                     text,
+                    skin,
                     font_family,
                     font_size,
                     max_width,
@@ -911,6 +1090,8 @@ impl LayoutEngine {
                     occupied_rects.push(best.rect);
                     occupied_arrows.push((arrow_start, arrow_end));
                     resolved.push(ResolvedAnnotation::Callout {
+                        skin: *skin,
+                        target_skin: *target_skin,
                         target_box: target_box.then_some(*target),
                         box_rect: best.rect,
                         text: wrapped,
@@ -928,7 +1109,9 @@ impl LayoutEngine {
                 }
                 Annotation::Badge {
                     target,
+                    skin,
                     target_box,
+                    target_skin,
                     stroke_width,
                     step,
                     text,
@@ -971,6 +1154,8 @@ impl LayoutEngine {
                         );
                         occupied_rects.push(best.rect);
                         resolved.push(ResolvedAnnotation::StepArrow {
+                            skin: *skin,
+                            target_skin: *target_skin,
                             target_box: target_box.then_some(*target),
                             center,
                             radius: self.badge_radius,
@@ -998,6 +1183,8 @@ impl LayoutEngine {
                         let center = Point::new(best.rect.center_x(), best.rect.center_y());
                         occupied_rects.push(best.rect);
                         resolved.push(ResolvedAnnotation::Badge {
+                            skin: *skin,
+                            target_skin: *target_skin,
                             center,
                             target_box: target_box.then_some(*target),
                             stroke_width: *stroke_width,
@@ -1055,6 +1242,8 @@ impl LayoutEngine {
                     );
                     occupied_rects.push(best.rect);
                     resolved.push(ResolvedAnnotation::StepArrow {
+                        skin: BadgeSkin::Classic,
+                        target_skin: ShapeSkin::Classic,
                         target_box: None,
                         center,
                         radius: self.badge_radius,
@@ -1097,6 +1286,8 @@ impl LayoutEngine {
                         let arrow_end = Point::new(e.x, e.y);
                         if let Some(s_num) = step {
                             resolved.push(ResolvedAnnotation::StepArrow {
+                                skin: BadgeSkin::Classic,
+                                target_skin: ShapeSkin::Classic,
                                 target_box: None,
                                 center: arrow_start,
                                 radius: self.badge_radius,
@@ -1165,6 +1356,8 @@ impl LayoutEngine {
                             );
                             occupied_rects.push(best.rect);
                             resolved.push(ResolvedAnnotation::StepArrow {
+                                skin: BadgeSkin::Classic,
+                                target_skin: ShapeSkin::Classic,
                                 target_box: None,
                                 center,
                                 radius: self.badge_radius,
@@ -1516,6 +1709,273 @@ impl LayoutEngine {
                         arrow_skin: *arrow_skin,
                     });
                 }
+                Annotation::StepCallout {
+                    target,
+                    target_box,
+                    target_skin,
+                    step,
+                    text,
+                    skin,
+                    badge_skin,
+                    font_family,
+                    font_size,
+                    max_width,
+                    style,
+                    position,
+                    boxed,
+                    ..
+                } => {
+                    let resolved_font_size = font_size.unwrap_or(self.font_size);
+                    let wrapped = wrap_text(text, resolved_font_size, max_width.unwrap_or((scene.canvas.width as f64 * 0.52).min(300.0)));
+                    let text_dim = estimate_text_dimensions(&wrapped, resolved_font_size);
+                    let badge_r = (resolved_font_size * 0.85).clamp(11.0, 18.0);
+                    let total_dim = Dimensions::new(text_dim.width + badge_r * 2.0 + 8.0, text_dim.height.max(badge_r * 2.0 + 6.0));
+                    let best = select_callout_candidate(
+                        target,
+                        total_dim,
+                        self.callout_offset,
+                        &scene.canvas,
+                        *position,
+                        &occupied_rects,
+                        &occupied_arrows,
+                    );
+                    let (arrow_start, arrow_end) = calculate_arrow_connection(&best.rect, target, best.anchor);
+                    occupied_rects.push(best.rect);
+                    occupied_arrows.push((arrow_start, arrow_end));
+                    let badge_center = Point::new(best.rect.x + badge_r + 4.0, best.rect.center_y());
+                    resolved.push(ResolvedAnnotation::StepCallout {
+                        skin: *skin,
+                        badge_skin: *badge_skin,
+                        target_skin: *target_skin,
+                        target_box: target_box.then_some(*target),
+                        box_rect: best.rect,
+                        badge_center,
+                        badge_radius: badge_r,
+                        step_label: step.unwrap_or(1).to_string(),
+                        text: wrapped,
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
+                        arrow_start,
+                        arrow_end,
+                        style: *style,
+                        shadow,
+                        boxed: boxed.unwrap_or(true),
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
+                Annotation::Magnifier {
+                    target,
+                    at,
+                    zoom,
+                    radius,
+                    shape,
+                    style,
+                    ..
+                } => {
+                    let zoom_val = zoom.unwrap_or(2.2).clamp(1.2, 6.0);
+                    let r = radius.unwrap_or(((target.width.max(target.height) * zoom_val) * 0.45).clamp(44.0, 96.0)).clamp(20.0, 240.0);
+                    let cw = scene.canvas.width as f64;
+                    let ch = scene.canvas.height as f64;
+                    let lens_center = if let Some(p) = at {
+                        Point::new(p.x, p.y)
+                    } else {
+                        let gap = r + 36.0;
+                        let right_x = target.right() + gap;
+                        let left_x = target.x - gap;
+                        let top_y = target.y - gap;
+                        let bottom_y = target.bottom() + gap;
+                        if right_x + r <= cw - 8.0 {
+                            Point::new(right_x, target.center_y().clamp(r + 8.0, (ch - r - 8.0).max(r + 8.0)))
+                        } else if left_x - r >= 8.0 {
+                            Point::new(left_x, target.center_y().clamp(r + 8.0, (ch - r - 8.0).max(r + 8.0)))
+                        } else if bottom_y + r <= ch - 8.0 {
+                            Point::new(target.center_x().clamp(r + 8.0, (cw - r - 8.0).max(r + 8.0)), bottom_y)
+                        } else {
+                            Point::new(target.center_x().clamp(r + 8.0, (cw - r - 8.0).max(r + 8.0)), top_y.max(r + 8.0))
+                        }
+                    };
+                    let lens_rect = TargetRect::new(lens_center.x - r, lens_center.y - r, r * 2.0, r * 2.0);
+                    occupied_rects.push(*target);
+                    occupied_rects.push(lens_rect);
+                    resolved.push(ResolvedAnnotation::Magnifier {
+                        target: *target,
+                        lens_center,
+                        radius: r,
+                        zoom: zoom_val,
+                        shape: *shape,
+                        style: *style,
+                        shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
+                Annotation::Keycap {
+                    target,
+                    at,
+                    keys,
+                    text,
+                    skin,
+                    font_family,
+                    font_size,
+                    style,
+                    ..
+                } => {
+                    let resolved_font_size = font_size.unwrap_or(14.0);
+                    let parsed_keys: Vec<String> = if !keys.is_empty() {
+                        keys.clone()
+                    } else if let Some(raw) = text {
+                        raw.split('+').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                    } else {
+                        vec!["Ctrl".to_string(), "S".to_string()]
+                    };
+                    let final_keys = if parsed_keys.is_empty() { vec!["Enter".to_string()] } else { parsed_keys };
+                    let key_h = (resolved_font_size * 1.9).clamp(24.0, 44.0);
+                    let plus_w = resolved_font_size * 1.1;
+                    let mut total_w = 0.0;
+                    for (idx, k) in final_keys.iter().enumerate() {
+                        let kw = (k.chars().count() as f64 * resolved_font_size * 0.65 + 18.0).max(key_h);
+                        total_w += kw;
+                        if idx + 1 < final_keys.len() {
+                            total_w += plus_w;
+                        }
+                    }
+                    let origin = if let Some(p) = at {
+                        Point::new(p.x, p.y)
+                    } else if let Some(t) = target {
+                        Point::new(t.x, t.y)
+                    } else {
+                        Point::new(40.0, 40.0)
+                    };
+                    let box_rect = TargetRect::new(origin.x, origin.y, total_w, key_h + 4.0);
+                    occupied_rects.push(box_rect);
+                    resolved.push(ResolvedAnnotation::Keycap {
+                        box_rect,
+                        keys: final_keys,
+                        skin: *skin,
+                        font_family: font_family.clone(),
+                        font_size: resolved_font_size,
+                        style: *style,
+                        shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
+                Annotation::ActionIcon {
+                    target,
+                    at,
+                    end,
+                    action,
+                    text,
+                    size,
+                    font_family,
+                    font_size,
+                    style,
+                    ..
+                } => {
+                    let sz = size.unwrap_or(36.0).clamp(16.0, 96.0);
+                    let center = if let Some(p) = at {
+                        Point::new(p.x, p.y)
+                    } else if let Some(t) = target {
+                        Point::new(t.center_x(), t.center_y())
+                    } else {
+                        Point::new(60.0, 60.0)
+                    };
+                    let end_pt = end.map(|p| Point::new(p.x, p.y));
+                    occupied_rects.push(TargetRect::new(center.x - sz * 0.5, center.y - sz * 0.5, sz, sz));
+                    resolved.push(ResolvedAnnotation::ActionIcon {
+                        center,
+                        end: end_pt,
+                        action: *action,
+                        text: text.clone(),
+                        size: sz,
+                        font_family: font_family.clone(),
+                        font_size: font_size.unwrap_or(13.0),
+                        style: *style,
+                        shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
+                Annotation::Status {
+                    target,
+                    at,
+                    kind,
+                    skin,
+                    text,
+                    size,
+                    font_family,
+                    font_size,
+                    style,
+                    ..
+                } => {
+                    let sz = size.unwrap_or(32.0).clamp(18.0, 96.0);
+                    let center = if let Some(p) = at {
+                        Point::new(p.x, p.y)
+                    } else if let Some(t) = target {
+                        Point::new(t.center_x(), t.center_y())
+                    } else {
+                        Point::new(60.0, 60.0)
+                    };
+                    occupied_rects.push(TargetRect::new(center.x - sz * 0.5, center.y - sz * 0.5, sz, sz));
+                    resolved.push(ResolvedAnnotation::Status {
+                        center,
+                        kind: *kind,
+                        skin: *skin,
+                        text: text.clone(),
+                        size: sz,
+                        font_family: font_family.clone(),
+                        font_size: font_size.unwrap_or(14.0),
+                        style: *style,
+                        shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
+                Annotation::Dimension {
+                    target,
+                    start,
+                    end,
+                    skin,
+                    text,
+                    font_family,
+                    font_size,
+                    style,
+                    ..
+                } => {
+                    let (s, e) = if let (Some(sp), Some(ep)) = (start, end) {
+                        (Point::new(sp.x, sp.y), Point::new(ep.x, ep.y))
+                    } else if let Some(t) = target {
+                        (Point::new(t.x, t.y - 12.0), Point::new(t.right(), t.y - 12.0))
+                    } else {
+                        (Point::new(40.0, 40.0), Point::new(160.0, 40.0))
+                    };
+                    let dist = s.distance_to(&e).round() as i64;
+                    let label = text
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("{dist}px"));
+                    resolved.push(ResolvedAnnotation::Dimension {
+                        start: s,
+                        end: e,
+                        skin: *skin,
+                        label,
+                        font_family: font_family.clone(),
+                        font_size: font_size.unwrap_or(13.0),
+                        style: *style,
+                        shadow,
+                        outline,
+                        outline_color,
+                        outline_width,
+                    });
+                }
             }
         }
 
@@ -1660,6 +2120,7 @@ mod tests {
     fn test_pin_and_bullseye_layout() {
         let scene = Scene {
             canvas: Canvas { width: 1000, height: 1000 },
+            theme: None,
             shadow: true,
             outline: None,
             outline_color: None,
@@ -1719,6 +2180,7 @@ mod tests {
 
         let scene = Scene {
             canvas: Canvas { width: 1000, height: 800 },
+            theme: None,
             shadow: true,
             outline: None,
             outline_color: None,
@@ -1807,6 +2269,33 @@ mod tests {
             assert!((tr.bottom() - 180.0).abs() < 1e-4);
         } else {
             panic!("Expected second BezierArrow");
+        }
+    }
+
+    #[test]
+    fn test_text_annotation_layout() {
+        let json = r#"{
+            "canvas": {"width": 800, "height": 600},
+            "annotations": [
+                {"type": "text", "at": [120, 80], "text": "Line 1\nLine 2", "skin": "heading", "align": "center", "font_size": 24}
+            ]
+        }"#;
+        let scene = Scene::from_json(json).unwrap();
+        let engine = LayoutEngine::new();
+        let resolved = engine.layout_scene(&scene);
+        assert_eq!(resolved.annotations.len(), 1);
+        match &resolved.annotations[0] {
+            ResolvedAnnotation::Text { skin, align, box_rect, text, font_size, .. } => {
+                assert_eq!(*skin, TextSkin::Heading);
+                assert_eq!(*align, TextAlign::Center);
+                assert_eq!(box_rect.x, 120.0);
+                assert_eq!(box_rect.y, 80.0);
+                assert!(box_rect.width > 40.0);
+                assert!(box_rect.height > 40.0);
+                assert_eq!(text, "Line 1\nLine 2");
+                assert_eq!(*font_size, 24.0);
+            }
+            _ => panic!("Expected ResolvedAnnotation::Text"),
         }
     }
 }

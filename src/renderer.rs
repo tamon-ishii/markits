@@ -72,32 +72,83 @@ fn classic_arrow(points: &[Point], curve_control: Option<Point>, color: &str, wi
     format!("  <g{filter}>\n{shaft_halo}{head_halo}{shaft}{head}  </g>\n")
 }
 
-/// Draws a single silhouette along the arrow's centre line. A taper and a wide head
-/// are part of the same path, so curved arrows keep their shape around bends.
-fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &str, filter: &str, outline: Option<(&str, f64)>) -> Option<String> {
-    if points.len() < 2 { return None; }
+fn polyline_distances(points: &[Point]) -> Vec<f64> {
     let mut distances = vec![0.0; points.len()];
     for i in 1..points.len() {
-        distances[i] = distances[i - 1] + ((points[i].x - points[i - 1].x).powi(2) + (points[i].y - points[i - 1].y).powi(2)).sqrt();
+        distances[i] = distances[i - 1] + points[i - 1].distance_to(&points[i]);
     }
-    let length = *distances.last()?;
-    if length < 5.0 { return None; }
-    let sketch_outline = (width * 0.2).clamp(1.0, 2.0);
-    let (head_length, head_half) = match skin {
-        ArrowSkin::Bold => ((width * 3.5).clamp(18.0, 30.0).min(length * 0.45), (width * 2.3).clamp(10.0, 22.0).min(length * 0.25)),
-        ArrowSkin::Sketch => ((width * 3.5).clamp(18.0, 30.0).min(length * 0.45), ((width * 2.3).clamp(10.0, 22.0) - sketch_outline * 0.5).min(length * 0.26)),
-        ArrowSkin::Classic => return None,
-    };
-    let neck_distance = length - head_length;
+    distances
+}
+
+fn sample_polyline(points: &[Point], distances: &[f64], dist: f64) -> (Point, f64, f64) {
+    let total = *distances.last().unwrap_or(&0.0);
+    let target = dist.clamp(0.0, total);
+    for i in 0..points.len() - 1 {
+        if distances[i + 1] >= target || i + 2 == points.len() {
+            let seg = (distances[i + 1] - distances[i]).max(f64::EPSILON);
+            let t = ((target - distances[i]) / seg).clamp(0.0, 1.0);
+            let p = Point::new(
+                points[i].x + (points[i + 1].x - points[i].x) * t,
+                points[i].y + (points[i + 1].y - points[i].y) * t,
+            );
+            let dx = points[i + 1].x - points[i].x;
+            let dy = points[i + 1].y - points[i].y;
+            let len = (dx * dx + dy * dy).sqrt().max(f64::EPSILON);
+            return (p, dx / len, dy / len);
+        }
+    }
+    let last = *points.last().unwrap();
+    (last, 1.0, 0.0)
+}
+
+fn points_to_path(pts: &[Point]) -> String {
+    let Some(first) = pts.first() else { return String::new(); };
+    let mut d = format!("M {:.2} {:.2}", first.x, first.y);
+    for p in pts.iter().skip(1) {
+        d.push_str(&format!(" L {:.2} {:.2}", p.x, p.y));
+    }
+    d
+}
+
+fn open_head_path(tip: Point, ux: f64, uy: f64, head_length: f64, head_half: f64) -> String {
+    let bx = tip.x - ux * head_length;
+    let by = tip.y - uy * head_length;
+    let lx = bx - uy * head_half;
+    let ly = by + ux * head_half;
+    let rx = bx + uy * head_half;
+    let ry = by - ux * head_half;
+    format!("M {lx:.2} {ly:.2} L {:.2} {:.2} L {rx:.2} {ry:.2}", tip.x, tip.y)
+}
+
+fn build_silhouette_path(
+    points: &[Point],
+    distances: &[f64],
+    length: f64,
+    head_length: f64,
+    head_half: f64,
+    half_width_fn: impl Fn(f64) -> f64,
+) -> Option<String> {
+    let neck_distance = (length - head_length).max(0.0);
     let mut body = Vec::new();
     for i in 0..points.len() - 1 {
-        if distances[i] < neck_distance { body.push((points[i], distances[i])); }
+        if distances[i] < neck_distance {
+            body.push((points[i], distances[i]));
+        }
         if distances[i + 1] >= neck_distance {
             let segment = (distances[i + 1] - distances[i]).max(f64::EPSILON);
-            let t = (neck_distance - distances[i]) / segment;
-            body.push((Point::new(points[i].x + (points[i + 1].x - points[i].x) * t, points[i].y + (points[i + 1].y - points[i].y) * t), neck_distance));
+            let t = ((neck_distance - distances[i]) / segment).clamp(0.0, 1.0);
+            body.push((
+                Point::new(
+                    points[i].x + (points[i + 1].x - points[i].x) * t,
+                    points[i].y + (points[i + 1].y - points[i].y) * t,
+                ),
+                neck_distance,
+            ));
             break;
         }
+    }
+    if body.is_empty() {
+        body.push((points[0], 0.0));
     }
     let mut left = Vec::with_capacity(body.len());
     let mut right = Vec::with_capacity(body.len());
@@ -109,12 +160,8 @@ fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &
         let direction_length = (dx * dx + dy * dy).sqrt().max(f64::EPSILON);
         let nx = -dy / direction_length;
         let ny = dx / direction_length;
-        let progress = (body[i].1 / neck_distance).clamp(0.0, 1.0);
-        let half_width = match skin {
-            ArrowSkin::Bold => width * 0.1 + width * 0.4 * progress,
-            ArrowSkin::Sketch => ((width - sketch_outline) * 0.5).max(0.5).min(head_half * 0.65),
-            ArrowSkin::Classic => return None,
-        };
+        let progress = if neck_distance > f64::EPSILON { (body[i].1 / neck_distance).clamp(0.0, 1.0) } else { 1.0 };
+        let half_width = half_width_fn(progress);
         let p = body[i].0;
         left.push(Point::new(p.x + nx * half_width, p.y + ny * half_width));
         right.push(Point::new(p.x - nx * half_width, p.y - ny * half_width));
@@ -127,26 +174,384 @@ fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &
     let nx = -dy / direction_length;
     let ny = dx / direction_length;
     let mut path = format!("M {:.2} {:.2}", left[0].x, left[0].y);
-    for p in left.iter().skip(1) { path.push_str(&format!(" L {:.2} {:.2}", p.x, p.y)); }
-    path.push_str(&format!(" L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2}", neck.x + nx * head_half, neck.y + ny * head_half, tip.x, tip.y, neck.x - nx * head_half, neck.y - ny * head_half));
-    for p in right.iter().rev() { path.push_str(&format!(" L {:.2} {:.2}", p.x, p.y)); }
-    path.push_str(" Z");
-    let main = match skin {
-        ArrowSkin::Bold => format!("  <path d=\"{path}\" fill=\"{color}\"{filter}/>\n"),
-        ArrowSkin::Sketch => format!("  <path d=\"{path}\" fill=\"url(#arrow-hatch-{key})\" stroke=\"{color}\" stroke-width=\"{sketch_outline}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{filter}/>\n"),
-        ArrowSkin::Classic => return None,
-    };
-    if let Some((oc, ow)) = outline {
-        let halo_width = match skin {
-            ArrowSkin::Sketch => sketch_outline + ow * 2.0,
-            _ => ow * 2.0,
-        };
-        let main_inner = main.replace(filter, "");
-        return Some(format!(
-            "  <g{filter}>\n    <path class=\"skin-arrow-halo\" d=\"{path}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{halo_width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n  {main_inner}  </g>\n"
-        ));
+    for p in left.iter().skip(1) {
+        path.push_str(&format!(" L {:.2} {:.2}", p.x, p.y));
     }
-    Some(main)
+    path.push_str(&format!(
+        " L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2}",
+        neck.x + nx * head_half,
+        neck.y + ny * head_half,
+        tip.x,
+        tip.y,
+        neck.x - nx * head_half,
+        neck.y - ny * head_half
+    ));
+    for p in right.iter().rev() {
+        path.push_str(&format!(" L {:.2} {:.2}", p.x, p.y));
+    }
+    path.push_str(" Z");
+    Some(path)
+}
+
+fn wrap_stroke_paths(paths: &[(String, f64, bool)], color: &str, filter: &str, outline: Option<(&str, f64)>, dash: &str) -> String {
+    let mut halos = String::new();
+    let mut mains = String::new();
+    for (d, sw, filled) in paths {
+        if let Some((oc, ow)) = outline {
+            if *filled {
+                halos.push_str(&format!(
+                    "    <path class=\"skin-arrow-halo\" d=\"{d}\" fill=\"{oc}\" stroke=\"{oc}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+                    ow * 2.0
+                ));
+            } else {
+                halos.push_str(&format!(
+                    "    <path class=\"skin-arrow-halo\" d=\"{d}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash}/>\n",
+                    sw + ow * 2.0
+                ));
+            }
+        }
+        if *filled {
+            mains.push_str(&format!("    <path d=\"{d}\" fill=\"{color}\"/>\n"));
+        } else {
+            mains.push_str(&format!(
+                "    <path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{sw:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash}/>\n"
+            ));
+        }
+    }
+    format!("  <g{filter}>\n{halos}{mains}  </g>\n")
+}
+
+/// Draws a styled arrow along the centre line. Returns `None` for `Classic` (handled by `classic_arrow`).
+#[cfg(test)]
+fn skin_arrow(points: &[Point], color: &str, width: f64, skin: ArrowSkin, key: &str, filter: &str, outline: Option<(&str, f64)>) -> Option<String> {
+    skin_arrow_styled(points, color, width, skin, LineStyle::Solid, ArrowheadStyle::Filled, key, filter, outline)
+}
+
+fn skin_arrow_styled(
+    points: &[Point],
+    color: &str,
+    width: f64,
+    skin: ArrowSkin,
+    line_style: LineStyle,
+    arrowhead: ArrowheadStyle,
+    key: &str,
+    filter: &str,
+    outline: Option<(&str, f64)>,
+) -> Option<String> {
+    if matches!(skin, ArrowSkin::Classic) || points.len() < 2 {
+        return None;
+    }
+    let distances = polyline_distances(points);
+    let length = *distances.last()?;
+    if length < 5.0 {
+        return None;
+    }
+    let sketch_outline = (width * 0.2).clamp(1.0, 2.0);
+    let tip = *points.last()?;
+    let (_, tip_ux, tip_uy) = sample_polyline(points, &distances, length);
+
+    match skin {
+        ArrowSkin::Classic => None,
+        ArrowSkin::Bold | ArrowSkin::Sketch => {
+            let (head_length, head_half) = match skin {
+                ArrowSkin::Bold => ((width * 3.5).clamp(18.0, 30.0).min(length * 0.45), (width * 2.3).clamp(10.0, 22.0).min(length * 0.25)),
+                ArrowSkin::Sketch => ((width * 3.5).clamp(18.0, 30.0).min(length * 0.45), ((width * 2.3).clamp(10.0, 22.0) - sketch_outline * 0.5).min(length * 0.26)),
+                _ => unreachable!(),
+            };
+            let path = build_silhouette_path(points, &distances, length, head_length, head_half, |progress| match skin {
+                ArrowSkin::Bold => width * 0.2 + width * 0.3 * progress,
+                ArrowSkin::Sketch => ((width * 1.25 - sketch_outline) * 0.5).max(1.2).min(head_half * 0.65),
+                _ => unreachable!(),
+            })?;
+            let main = match skin {
+                ArrowSkin::Bold => format!("  <path d=\"{path}\" fill=\"{color}\"{filter}/>\n"),
+                ArrowSkin::Sketch => format!("  <path d=\"{path}\" fill=\"url(#arrow-hatch-{key})\" stroke=\"{color}\" stroke-width=\"{sketch_outline}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{filter}/>\n"),
+                _ => unreachable!(),
+            };
+            if let Some((oc, ow)) = outline {
+                let halo_width = if matches!(skin, ArrowSkin::Sketch) { sketch_outline + ow * 2.0 } else { ow * 2.0 };
+                let main_inner = main.replace(filter, "");
+                return Some(format!(
+                    "  <g{filter}>\n    <path class=\"skin-arrow-halo\" d=\"{path}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{halo_width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n  {main_inner}  </g>\n"
+                ));
+            }
+            Some(main)
+        }
+        ArrowSkin::Fat => {
+            let fat_sw = (width * 1.35).clamp(6.0, 22.0);
+            let head_length = (fat_sw * 1.85).clamp(16.0, 34.0).min(length * 0.45);
+            let head_half = (fat_sw * 1.55).clamp(12.0, 28.0).min(length * 0.35);
+            let stop_dist = (length - fat_sw * 0.35).max(0.0);
+            let steps = if points.len() > 2 { 28 } else { 2 };
+            let shaft_pts: Vec<Point> = (0..=steps)
+                .map(|i| sample_polyline(points, &distances, stop_dist * (i as f64 / steps as f64)).0)
+                .collect();
+            let shaft_d = points_to_path(&shaft_pts);
+            let head_d = open_head_path(tip, tip_ux, tip_uy, head_length, head_half);
+            Some(wrap_stroke_paths(&[(shaft_d, fat_sw, false), (head_d, fat_sw, false)], color, filter, outline, ""))
+        }
+        ArrowSkin::Block => {
+            let border_sw = (width * 0.38).clamp(2.0, 4.5);
+            let head_length = (width * 3.5).clamp(18.0, 32.0).min(length * 0.45);
+            let head_half = (width * 2.3).clamp(11.0, 23.0).min(length * 0.3);
+            let shaft_half = (width * 0.68).clamp(3.5, 11.0).min(head_half * 0.62);
+            let path = build_silhouette_path(points, &distances, length, head_length, head_half, |_| shaft_half)?;
+            let halo = outline
+                .map(|(oc, ow)| format!("    <path class=\"skin-arrow-halo\" d=\"{path}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{:.2}\" stroke-linejoin=\"round\"/>\n", border_sw + ow * 2.0))
+                .unwrap_or_default();
+            Some(format!(
+                "  <g{filter}>\n{halo}    <path d=\"{path}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{border_sw:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n  </g>\n"
+            ))
+        }
+        ArrowSkin::Block3d => {
+            let border_sw = (width * 0.32).clamp(1.6, 3.5);
+            let head_length = (width * 3.5).clamp(18.0, 32.0).min(length * 0.45);
+            let head_half = (width * 2.3).clamp(11.0, 23.0).min(length * 0.3);
+            let shaft_half = (width * 0.65).clamp(3.5, 10.5).min(head_half * 0.6);
+            let front_path = build_silhouette_path(points, &distances, length, head_length, head_half, |_| shaft_half)?;
+            let off_x = (width * 0.9).clamp(3.0, 7.0);
+            let off_y = (width * 1.15).clamp(4.0, 9.0);
+            let shifted: Vec<Point> = points.iter().map(|p| Point::new(p.x + off_x, p.y + off_y)).collect();
+            let back_path = build_silhouette_path(&shifted, &distances, length, head_length, head_half, |_| shaft_half)?;
+            let halo = outline
+                .map(|(oc, ow)| {
+                    format!(
+                        "    <path class=\"skin-arrow-halo\" d=\"{back_path}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{:.2}\" stroke-linejoin=\"round\"/>\n    <path class=\"skin-arrow-halo\" d=\"{front_path}\" fill=\"none\" stroke=\"{oc}\" stroke-width=\"{:.2}\" stroke-linejoin=\"round\"/>\n",
+                        border_sw + ow * 2.0,
+                        border_sw + ow * 2.0
+                    )
+                })
+                .unwrap_or_default();
+            Some(format!(
+                "  <g{filter}>\n{halo}    <path d=\"{back_path}\" fill=\"url(#arrow-hatch-{key})\" stroke=\"{color}\" stroke-width=\"{border_sw:.2}\" stroke-linejoin=\"round\"/>\n    <path d=\"{front_path}\" fill=\"{color}\" stroke=\"{color}\" stroke-width=\"{border_sw:.2}\" stroke-linejoin=\"round\"/>\n  </g>\n"
+            ))
+        }
+        ArrowSkin::Wavy => {
+            let head_length = (width * 3.2).clamp(14.0, 26.0).min(length * 0.38);
+            let head_half = (width * 2.1).clamp(9.0, 20.0).min(length * 0.25);
+            let shaft_len = (length - width * 0.5).max(1.0);
+            let cycles = (shaft_len / 28.0).round().clamp(2.0, 8.0);
+            let amp = (width * 1.25).clamp(4.5, 11.0).min(length * 0.14);
+            let steps = ((cycles * 12.0) as usize).clamp(24, 96);
+            let mut pts = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let (p, ux, uy) = sample_polyline(points, &distances, shaft_len * t);
+                let nx = -uy;
+                let ny = ux;
+                let fade = (t * 6.0).min(1.0) * ((1.0 - t) * 5.0).min(1.0);
+                let offset = (std::f64::consts::TAU * cycles * t).sin() * amp * fade;
+                pts.push(Point::new(p.x + nx * offset, p.y + ny * offset));
+            }
+            let shaft_d = points_to_path(&pts);
+            let head_d = open_head_path(tip, tip_ux, tip_uy, head_length, head_half);
+            Some(wrap_stroke_paths(&[(shaft_d, width, false), (head_d, width.max(2.5), false)], color, filter, outline, ""))
+        }
+        ArrowSkin::Zigzag => {
+            let head_length = (width * 3.4).clamp(16.0, 28.0).min(length * 0.4);
+            let head_half = (width * 2.2).clamp(10.0, 20.0).min(length * 0.28);
+            let shaft_len = (length - head_length * 0.45).max(1.0);
+            let zigs = ((shaft_len / 24.0).round() as usize).clamp(3, 9);
+            let amp = (width * 2.1).clamp(8.0, 18.0).min(length * 0.18);
+            let mut pts = Vec::with_capacity(zigs + 2);
+            pts.push(points[0]);
+            for i in 1..zigs {
+                let t = i as f64 / zigs as f64;
+                let (p, ux, uy) = sample_polyline(points, &distances, shaft_len * t);
+                let sign = if i % 2 == 1 { 1.0 } else { -1.0 };
+                pts.push(Point::new(p.x + (-uy) * amp * sign, p.y + ux * amp * sign));
+            }
+            let (end_p, _, _) = sample_polyline(points, &distances, shaft_len);
+            pts.push(end_p);
+            let shaft_d = points_to_path(&pts);
+            let head_d = open_head_path(tip, tip_ux, tip_uy, head_length, head_half);
+            Some(wrap_stroke_paths(&[(shaft_d, width, false), (head_d, width, false)], color, filter, outline, ""))
+        }
+        ArrowSkin::Loop => {
+            let head_length = (width * 3.1).clamp(14.0, 24.0).min(length * 0.36);
+            let head_half = (width * 2.0).clamp(9.0, 18.0).min(length * 0.24);
+            let shaft_len = (length - width * 0.4).max(1.0);
+            let loop_r = (length * 0.14).clamp(10.0, 28.0);
+            let steps = 56usize;
+            let mut pts = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let (p, ux, uy) = sample_polyline(points, &distances, shaft_len * t);
+                let nx = -uy;
+                let ny = ux;
+                let s = (t - 0.48) / 0.18;
+                let (tan_off, norm_off) = if s.abs() < 1.0 {
+                    let theta = std::f64::consts::PI * (1.0 + s);
+                    (loop_r * 1.35 * theta.sin(), loop_r * (1.0 - theta.cos()))
+                } else {
+                    (0.0, 0.0)
+                };
+                pts.push(Point::new(
+                    p.x + ux * tan_off + nx * norm_off,
+                    p.y + uy * tan_off + ny * norm_off,
+                ));
+            }
+            let shaft_d = points_to_path(&pts);
+            let head_d = open_head_path(tip, tip_ux, tip_uy, head_length, head_half);
+            Some(wrap_stroke_paths(&[(shaft_d, width, false), (head_d, width.max(2.5), false)], color, filter, outline, ""))
+        }
+        ArrowSkin::Chevron => {
+            let chev_sw = (width * 1.05).clamp(3.0, 12.0);
+            let count = ((length / (chev_sw * 3.4 + 12.0)).round() as usize).clamp(2, 6);
+            let head_length = (width * 2.6).clamp(10.0, 22.0).min(length / (count as f64 + 0.5));
+            let head_half = (width * 2.2).clamp(10.0, 20.0).min(length * 0.26);
+            let start_dist = head_length.min(length * 0.25);
+            let span = (length - start_dist).max(1.0);
+            let mut paths = Vec::with_capacity(count);
+            for i in 0..count {
+                let dist = if count == 1 {
+                    length
+                } else {
+                    start_dist + span * (i as f64 / (count - 1) as f64)
+                };
+                let (p, ux, uy) = sample_polyline(points, &distances, dist);
+                paths.push((open_head_path(p, ux, uy, head_length, head_half), chev_sw, false));
+            }
+            Some(wrap_stroke_paths(&paths, color, filter, outline, ""))
+        }
+        ArrowSkin::Double => {
+            let head_length = (width * 3.3).clamp(15.0, 28.0).min(length * 0.35);
+            let head_half = (width * 2.1).clamp(9.0, 20.0).min(length * 0.24);
+            let inset = match arrowhead {
+                ArrowheadStyle::Filled => (head_length - width.min(head_length * 0.25)).max(0.0),
+                ArrowheadStyle::Open => width * 0.5,
+            }
+            .min(length * 0.45);
+            let steps = if points.len() > 2 { 32 } else { 2 };
+            let shaft_pts: Vec<Point> = (0..=steps)
+                .map(|i| {
+                    let d = inset + (length - inset * 2.0).max(0.0) * (i as f64 / steps as f64);
+                    sample_polyline(points, &distances, d).0
+                })
+                .collect();
+            let shaft_d = points_to_path(&shaft_pts);
+            let (start_p, start_ux, start_uy) = sample_polyline(points, &distances, 0.0);
+            let head_end = open_head_path(tip, tip_ux, tip_uy, head_length, head_half);
+            let head_start = open_head_path(start_p, -start_ux, -start_uy, head_length, head_half);
+            let dash = arrow_dash(line_style);
+            let filled = matches!(arrowhead, ArrowheadStyle::Filled);
+            let head_end_d = if filled { format!("{head_end} Z") } else { head_end };
+            let head_start_d = if filled { format!("{head_start} Z") } else { head_start };
+            let head_sw = width.max(2.5);
+            Some(wrap_stroke_paths(
+                &[
+                    (shaft_d, width, false),
+                    (head_end_d, head_sw, filled),
+                    (head_start_d, head_sw, filled),
+                ],
+                color,
+                filter,
+                outline,
+                dash,
+            ))
+        }
+        ArrowSkin::Feathered => {
+            let head_length = (width * 3.2).clamp(14.0, 26.0).min(length * 0.36);
+            let head_half = (width * 1.9).clamp(8.0, 18.0).min(length * 0.22);
+            let fletch_len = (width * 2.8).clamp(12.0, 22.0).min(length * 0.28);
+            let fletch_half = (width * 1.7).clamp(7.0, 16.0);
+            let stop_dist = (length - head_length * 0.7).max(0.0);
+            let steps = if points.len() > 2 { 28 } else { 2 };
+            let shaft_pts: Vec<Point> = (0..=steps)
+                .map(|i| sample_polyline(points, &distances, stop_dist * (i as f64 / steps as f64)).0)
+                .collect();
+            let shaft_d = points_to_path(&shaft_pts);
+            let head_d = format!("{} Z", open_head_path(tip, tip_ux, tip_uy, head_length, head_half));
+            let (tail, tail_ux, tail_uy) = sample_polyline(points, &distances, 0.0);
+            let nx = -tail_uy;
+            let ny = tail_ux;
+            let notch = Point::new(tail.x + tail_ux * (fletch_len * 0.32), tail.y + tail_uy * (fletch_len * 0.32));
+            let f_end = Point::new(tail.x + tail_ux * fletch_len, tail.y + tail_uy * fletch_len);
+            let fl1 = Point::new(tail.x + nx * fletch_half, tail.y + ny * fletch_half);
+            let fl2 = Point::new(f_end.x + nx * fletch_half, f_end.y + ny * fletch_half);
+            let fr1 = Point::new(tail.x - nx * fletch_half, tail.y - ny * fletch_half);
+            let fr2 = Point::new(f_end.x - nx * fletch_half, f_end.y - ny * fletch_half);
+            let fletch_d = format!(
+                "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                notch.x, notch.y, fl1.x, fl1.y, fl2.x, fl2.y, f_end.x, f_end.y, fr2.x, fr2.y, fr1.x, fr1.y
+            );
+            Some(wrap_stroke_paths(
+                &[
+                    (shaft_d, width.max(2.5), false),
+                    (head_d, width, true),
+                    (fletch_d, width, true),
+                ],
+                color,
+                filter,
+                outline,
+                "",
+            ))
+        }
+        ArrowSkin::Brush => {
+            let head_length = (width * 3.6).clamp(18.0, 32.0).min(length * 0.42);
+            let head_half = (width * 2.5).clamp(11.0, 24.0).min(length * 0.28);
+            let resampled: Vec<Point> = (0..=28)
+                .map(|i| sample_polyline(points, &distances, length * (i as f64 / 28.0)).0)
+                .collect();
+            let resampled_dist = polyline_distances(&resampled);
+            let resampled_len = *resampled_dist.last().unwrap_or(&length);
+            let body_path = build_silhouette_path(&resampled, &resampled_dist, resampled_len, head_length * 0.72, head_half * 0.88, |p| {
+                let wobble = 1.0 + 0.22 * (p * 11.0).sin() + 0.14 * (p * 23.0).cos();
+                let taper = 0.45 + 0.55 * (p * 3.0).min(1.0);
+                (width * 0.55 * taper * wobble).max(1.5)
+            })?;
+            let head_d = open_head_path(tip, tip_ux, tip_uy, head_length, head_half);
+            Some(wrap_stroke_paths(
+                &[
+                    (body_path, width, true),
+                    (head_d, width.max(2.5), false),
+                ],
+                color,
+                filter,
+                outline,
+                "",
+            ))
+        }
+        ArrowSkin::Elbow => {
+            let start = points[0];
+            let dx = tip.x - start.x;
+            let dy = tip.y - start.y;
+            let corner = if points.len() > 2 {
+                let mid = points[points.len() / 2];
+                let d_hv = (mid.y - start.y).abs() + (mid.x - tip.x).abs();
+                let d_vh = (mid.x - start.x).abs() + (mid.y - tip.y).abs();
+                if d_hv <= d_vh { Point::new(tip.x, start.y) } else { Point::new(start.x, tip.y) }
+            } else if dx.abs() >= dy.abs() {
+                Point::new(tip.x, start.y)
+            } else {
+                Point::new(start.x, tip.y)
+            };
+            let leg1 = start.distance_to(&corner);
+            let leg2 = corner.distance_to(&tip);
+            let radius = (width * 2.5).clamp(6.0, 20.0).min(leg1 * 0.45).min(leg2 * 0.45);
+            let head_length = (width * 3.2).clamp(14.0, 26.0).min(leg2.max(length) * 0.48);
+            let head_half = (width * 2.1).clamp(9.0, 20.0);
+            let (end_ux, end_uy) = if leg2 > 1.0 {
+                ((tip.x - corner.x) / leg2, (tip.y - corner.y) / leg2)
+            } else {
+                (tip_ux, tip_uy)
+            };
+            let shaft_d = if leg1 > 1.0 && leg2 > 1.0 && radius > 0.5 {
+                let u1x = (corner.x - start.x) / leg1;
+                let u1y = (corner.y - start.y) / leg1;
+                let c1 = Point::new(corner.x - u1x * radius, corner.y - u1y * radius);
+                let c2 = Point::new(corner.x + end_ux * radius, corner.y + end_uy * radius);
+                format!(
+                    "M {:.2} {:.2} L {:.2} {:.2} Q {:.2} {:.2} {:.2} {:.2} L {:.2} {:.2}",
+                    start.x, start.y, c1.x, c1.y, corner.x, corner.y, c2.x, c2.y, tip.x, tip.y
+                )
+            } else {
+                format!("M {:.2} {:.2} L {:.2} {:.2}", start.x, start.y, tip.x, tip.y)
+            };
+            let head_d = open_head_path(tip, end_ux, end_uy, head_length, head_half);
+            Some(wrap_stroke_paths(&[(shaft_d, width * 1.15, false), (head_d, width * 1.15, false)], color, filter, outline, ""))
+        }
+    }
 }
 /// Geometry returned alongside the SVG for editor and automation clients.
 #[derive(Debug, Clone, Serialize)]
@@ -175,10 +580,40 @@ fn element_geometry(annotation: &ResolvedAnnotation) -> ([f64; 4], Option<Vec<[f
     };
     match annotation {
         ResolvedAnnotation::Rect { rect: r, .. } | ResolvedAnnotation::RoundedRect { rect: r, .. } => (rect(r), None),
-        ResolvedAnnotation::Label { box_rect, .. } => (rect(box_rect), None),
-        ResolvedAnnotation::Callout { box_rect, arrow_start, arrow_end, .. } =>
+        ResolvedAnnotation::Label { box_rect, .. } | ResolvedAnnotation::Text { box_rect, .. } => (rect(box_rect), None),
+        ResolvedAnnotation::Callout { box_rect, arrow_start, arrow_end, .. }
+        | ResolvedAnnotation::StepCallout { box_rect, arrow_start, arrow_end, .. } =>
             (rect(box_rect), Some(vec![point(arrow_start), point(arrow_end)])),
-        ResolvedAnnotation::Spotlight { target, .. } | ResolvedAnnotation::Mosaic { target } => (rect(target), None),
+        ResolvedAnnotation::Magnifier { target, lens_center, radius, .. } => {
+            let left = target.x.min(lens_center.x - radius);
+            let top = target.y.min(lens_center.y - radius);
+            let right = target.right().max(lens_center.x + radius);
+            let bottom = target.bottom().max(lens_center.y + radius);
+            ([left, top, right - left, bottom - top], None)
+        }
+        ResolvedAnnotation::Keycap { box_rect, .. } => (rect(box_rect), None),
+        ResolvedAnnotation::ActionIcon { center, end, size, .. } => {
+            let half = size * 0.5 + 6.0;
+            let mut left = center.x - half;
+            let mut top = center.y - half;
+            let mut right = center.x + half;
+            let mut bottom = center.y + half;
+            if let Some(e) = end {
+                left = left.min(e.x - 8.0);
+                top = top.min(e.y - 8.0);
+                right = right.max(e.x + 8.0);
+                bottom = bottom.max(e.y + 8.0);
+            }
+            ([left, top, right - left, bottom - top], end.map(|e| vec![point(center), point(&e)]))
+        }
+        ResolvedAnnotation::Status { center, size, .. } => {
+            let half = size * 0.5 + 4.0;
+            ([center.x - half, center.y - half, half * 2.0, half * 2.0], None)
+        }
+        ResolvedAnnotation::Dimension { start, end, .. } => {
+            (line_bounds(&[*start, *end]), Some(vec![point(start), point(end)]))
+        }
+        ResolvedAnnotation::Spotlight { target, .. } | ResolvedAnnotation::Mosaic { target, .. } => (rect(target), None),
         ResolvedAnnotation::Circle { cx, cy, rx, ry, .. } => ([cx-rx, cy-ry, 2.0*rx, 2.0*ry], None),
         ResolvedAnnotation::Badge { center, radius, .. } | ResolvedAnnotation::StepArrow { center, radius, .. } => {
             let path = if let ResolvedAnnotation::StepArrow { arrow_start, arrow_end, .. } = annotation {
@@ -370,49 +805,92 @@ impl SvgRenderer {
 
         svg.push_str("  </defs>\n");
 
-        // Layer 1: Spotlights (bottom overlay)
+        // Layer 1: Spotlights & Mosaic SVG overlays (bottom overlay)
         for (idx, ann) in scene.annotations.iter().enumerate() {
-            if let ResolvedAnnotation::Spotlight { target, style } = ann {
+            if let ResolvedAnnotation::Spotlight { target, skin, style } = ann {
                 let tokens = self.theme.tokens_for(*style);
-                svg.push_str(&format!(
-                    r#"  <!-- Spotlight -->
-  <rect x="-{}" y="-{}" width="{}" height="{}" fill="{}" opacity="{}" mask="url(#spotlight-mask-{})"/>
-  <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="none" stroke="{}" stroke-width="{}" stroke-dasharray="4 3"/>
-"#,
-                    spotlight_bleed, spotlight_bleed, mask_width, mask_height,
+                svg.push_str(&crate::skin_render::render_spotlight_skin(
+                    idx,
+                    target,
+                    *skin,
+                    &tokens,
+                    self.theme.corner_radius,
                     self.theme.spotlight_backdrop,
                     self.theme.spotlight_opacity,
-                    idx,
-                    target.x,
-                    target.y,
-                    target.width,
-                    target.height,
-                    self.theme.corner_radius,
-                    self.theme.corner_radius,
-                    tokens.stroke_color,
-                    tokens.stroke_width
+                    spotlight_bleed,
+                    mask_width,
+                    mask_height,
+                ));
+            } else if let ResolvedAnnotation::Mosaic { target, skin, style } = ann {
+                let tokens = self.theme.tokens_for(*style);
+                svg.push_str(&crate::skin_render::render_mosaic_svg_overlay(
+                    target,
+                    *skin,
+                    &tokens,
+                    style_key(*style),
                 ));
             }
         }
 
         // Layer 2: Dividers, Rectangles, Circles, Arrows, Bullseyes
-        for ann in &scene.annotations {
+        for (annotation_index, ann) in scene.annotations.iter().enumerate() {
             match ann {
-                ResolvedAnnotation::Badge { target_box: Some(rect), style, stroke_width, .. }
-                | ResolvedAnnotation::StepArrow { target_box: Some(rect), style, stroke_width, .. } => {
+                ResolvedAnnotation::Badge { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, stroke_width, .. }
+                | ResolvedAnnotation::StepArrow { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, stroke_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
-                    svg.push_str(&format!(
-                        "  <rect data-badge-target=\"true\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>\n",
-                        rect.x, rect.y, rect.width, rect.height, tokens.light_fill, tokens.stroke_color, sw
-                    ));
+                    if *target_skin == crate::model::ShapeSkin::Classic {
+                        svg.push_str(&format!(
+                            "  <rect data-badge-target=\"true\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>\n",
+                            rect.x, rect.y, rect.width, rect.height, tokens.light_fill, tokens.stroke_color, sw
+                        ));
+                    } else {
+                        svg.push_str("  <g data-badge-target=\"true\">\n");
+                        svg.push_str(&crate::skin_render::render_rect_skin(
+                            rect,
+                            0.0,
+                            0.0,
+                            *target_skin,
+                            LineStyle::Solid,
+                            crate::model::FillStyle::Light,
+                            &tokens,
+                            style_key(*style),
+                            sw,
+                            *shadow,
+                            *outline,
+                            outline_color,
+                            *outline_width,
+                        ));
+                        svg.push_str("  </g>\n");
+                    }
                 }
-                ResolvedAnnotation::Callout { target_box: Some(rect), style, .. } => {
+                ResolvedAnnotation::Callout { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, .. }
+                | ResolvedAnnotation::StepCallout { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
-                    svg.push_str(&format!(
-                        "  <rect data-callout-target=\"true\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>\n",
-                        rect.x, rect.y, rect.width, rect.height, tokens.light_fill, tokens.stroke_color, tokens.stroke_width
-                    ));
+                    if *target_skin == crate::model::ShapeSkin::Classic {
+                        svg.push_str(&format!(
+                            "  <rect data-callout-target=\"true\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>\n",
+                            rect.x, rect.y, rect.width, rect.height, tokens.light_fill, tokens.stroke_color, tokens.stroke_width
+                        ));
+                    } else {
+                        svg.push_str(&format!("  <g data-callout-target=\"true\">\n"));
+                        svg.push_str(&crate::skin_render::render_rect_skin(
+                            rect,
+                            0.0,
+                            0.0,
+                            *target_skin,
+                            LineStyle::Solid,
+                            crate::model::FillStyle::Light,
+                            &tokens,
+                            style_key(*style),
+                            tokens.stroke_width,
+                            *shadow,
+                            *outline,
+                            outline_color,
+                            *outline_width,
+                        ));
+                        svg.push_str("  </g>\n");
+                    }
                 }
                 ResolvedAnnotation::Divider { start, end, style, stroke_width, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
@@ -430,70 +908,62 @@ impl SvgRenderer {
                         start.x, start.y, end.x, end.y, tokens.stroke_color, stroke_width
                     ));
                 }
-                ResolvedAnnotation::Rect { rect, style, stroke_width, line_style, fill_style, outline, outline_color, outline_width, .. } => {
+                ResolvedAnnotation::Rect { skin, rect, style, shadow, stroke_width, line_style, fill_style, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
-                    let fill = match fill_style {
-                        crate::model::FillStyle::None => "none",
-                        crate::model::FillStyle::Light => &tokens.light_fill,
-                        crate::model::FillStyle::Solid => &tokens.stroke_color,
-                    };
-                    if *outline {
-                        let ow = outline_width.unwrap_or(2.0);
-                        svg.push_str(&format!(
-                            r#"  <rect data-outline-halo="true" x="{}" y="{}" width="{}" height="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
-"#,
-                            rect.x, rect.y, rect.width, rect.height, outline_color, sw + ow * 2.0, arrow_dash(*line_style)
-                        ));
-                    }
-                    svg.push_str(&format!(
-                        r#"  <rect x="{}" y="{}" width="{}" height="{}" fill="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
-"#,
-                        rect.x, rect.y, rect.width, rect.height, fill, tokens.stroke_color, sw, arrow_dash(*line_style)
+                    svg.push_str(&crate::skin_render::render_rect_skin(
+                        rect,
+                        0.0,
+                        0.0,
+                        *skin,
+                        *line_style,
+                        *fill_style,
+                        &tokens,
+                        style_key(*style),
+                        sw,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
                     ));
                 }
-                ResolvedAnnotation::RoundedRect { rect, rx, ry, style, stroke_width, line_style, fill_style, outline, outline_color, outline_width, .. } => {
+                ResolvedAnnotation::RoundedRect { skin, rect, rx, ry, style, shadow, stroke_width, line_style, fill_style, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
-                    let fill = match fill_style {
-                        crate::model::FillStyle::None => "none",
-                        crate::model::FillStyle::Light => &tokens.light_fill,
-                        crate::model::FillStyle::Solid => &tokens.stroke_color,
-                    };
-                    if *outline {
-                        let ow = outline_width.unwrap_or(2.0);
-                        svg.push_str(&format!(
-                            r#"  <rect data-outline-halo="true" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
-"#,
-                            rect.x, rect.y, rect.width, rect.height, rx, ry, outline_color, sw + ow * 2.0, arrow_dash(*line_style)
-                        ));
-                    }
-                    svg.push_str(&format!(
-                        r#"  <rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
-"#,
-                        rect.x, rect.y, rect.width, rect.height, rx, ry, fill, tokens.stroke_color, sw, arrow_dash(*line_style)
+                    svg.push_str(&crate::skin_render::render_rect_skin(
+                        rect,
+                        *rx,
+                        *ry,
+                        *skin,
+                        *line_style,
+                        *fill_style,
+                        &tokens,
+                        style_key(*style),
+                        sw,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
                     ));
                 }
-                ResolvedAnnotation::Circle { cx, cy, rx, ry, style, stroke_width, line_style, fill_style, outline, outline_color, outline_width, .. } => {
+                ResolvedAnnotation::Circle { skin, cx, cy, rx, ry, style, shadow, stroke_width, line_style, fill_style, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
-                    let fill = match fill_style {
-                        crate::model::FillStyle::None => "none",
-                        crate::model::FillStyle::Light => &tokens.light_fill,
-                        crate::model::FillStyle::Solid => &tokens.stroke_color,
-                    };
-                    if *outline {
-                        let ow = outline_width.unwrap_or(2.0);
-                        svg.push_str(&format!(
-                            r#"  <ellipse data-outline-halo="true" cx="{}" cy="{}" rx="{}" ry="{}" fill="none" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
-"#,
-                            cx, cy, rx, ry, outline_color, sw + ow * 2.0, arrow_dash(*line_style)
-                        ));
-                    }
-                    svg.push_str(&format!(
-                        r#"  <ellipse cx="{}" cy="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}" stroke-linecap="round"{}/>
-"#,
-                        cx, cy, rx, ry, fill, tokens.stroke_color, sw, arrow_dash(*line_style)
+                    svg.push_str(&crate::skin_render::render_circle_skin(
+                        *cx,
+                        *cy,
+                        *rx,
+                        *ry,
+                        *skin,
+                        *line_style,
+                        *fill_style,
+                        &tokens,
+                        style_key(*style),
+                        sw,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
                     ));
                 }
                 ResolvedAnnotation::Bullseye { center, outer_radius, inner_radius, dot_radius, style, shadow, outline, outline_color, outline_width } => {
@@ -534,8 +1004,10 @@ impl SvgRenderer {
                     let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
                     let resolved_font_family = self.font_family(font_family.as_deref());
                     let body_outline = shape_outline.then(|| (outline_color.as_str(), outline_width.unwrap_or(2.0)));
-                    svg.push_str(&skin_arrow(&[*start, *end], &tokens.stroke_color, sw, *arrow_skin, key, filter_attr, body_outline)
+                    svg.push_str(&format!("  <g data-arrow-index=\"{annotation_index}\">\n"));
+                    svg.push_str(&skin_arrow_styled(&[*start, *end], &tokens.stroke_color, sw, *arrow_skin, *line_style, *arrowhead, key, filter_attr, body_outline)
                         .unwrap_or_else(|| classic_arrow(&[*start, *end], None, &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr, body_outline)));
+                    svg.push_str("  </g>\n");
 
                     if let Some(txt) = text {
                         if !txt.trim().is_empty() {
@@ -625,8 +1097,120 @@ impl SvgRenderer {
                                    inv * inv * start.y + 2.0 * inv * t * control.y + t * t * end.y)
                     }).collect();
                     let body_outline = shape_outline.then(|| (outline_color.as_str(), outline_width.unwrap_or(2.0)));
-                    svg.push_str(&skin_arrow(&points, &tokens.stroke_color, sw, *arrow_skin, key, filter_attr, body_outline)
+                    svg.push_str(&format!("  <g data-arrow-index=\"{annotation_index}\">\n"));
+                    svg.push_str(&skin_arrow_styled(&points, &tokens.stroke_color, sw, *arrow_skin, *line_style, *arrowhead, key, filter_attr, body_outline)
                         .unwrap_or_else(|| classic_arrow(&points, Some(*control), &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr, body_outline)));
+                    svg.push_str("  </g>\n");
+                }
+                ResolvedAnnotation::StepCallout { skin, badge_skin, box_rect, badge_center, badge_radius, step_label, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let text_cx = box_rect.x + badge_radius * 2.0 + 4.0 + (box_rect.width - badge_radius * 2.0 - 4.0).max(20.0) * 0.5;
+                    let escaped = multiline_text(text, text_cx, *font_size);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_step_callout(
+                        annotation_index,
+                        box_rect,
+                        *badge_center,
+                        *badge_radius,
+                        &escape_xml(step_label),
+                        *arrow_start,
+                        *arrow_end,
+                        *skin,
+                        *badge_skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        self.theme.corner_radius,
+                        &tokens,
+                        key,
+                        *shadow,
+                        *boxed,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Magnifier { target, lens_center, radius, zoom, shape, style, shadow, outline, outline_color, outline_width } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    svg.push_str(&crate::skin_render::render_magnifier_svg(
+                        annotation_index,
+                        target,
+                        *lens_center,
+                        *radius,
+                        *zoom,
+                        *shape,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Keycap { box_rect, keys, skin, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_keycap(
+                        annotation_index,
+                        box_rect,
+                        keys,
+                        *skin,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::ActionIcon { center, end, action, text, size, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_action_icon(
+                        annotation_index,
+                        *center,
+                        *end,
+                        *action,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        key,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Status { center, kind, skin, text, size, font_family, font_size, shadow, .. } => {
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_status_mark(
+                        annotation_index,
+                        *center,
+                        *kind,
+                        *skin,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Dimension { start, end, skin, label, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_dimension_mark(
+                        annotation_index,
+                        *start,
+                        *end,
+                        *skin,
+                        label,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
                 }
                 _ => {}
             }
@@ -635,137 +1219,90 @@ impl SvgRenderer {
         // Layer 3: Labels, Callouts, Badges, Pins (Foremost layer)
         for (annotation_index, ann) in scene.annotations.iter().enumerate() {
             match ann {
-                ResolvedAnnotation::Label { box_rect, text, font_family, font_size, style, shadow, boxed, outline, outline_color, outline_width } => {
+                ResolvedAnnotation::Label { skin, box_rect, text, font_family, font_size, style, shadow, boxed, outline, outline_color, outline_width } => {
                     let tokens = self.theme.tokens_for(*style);
                     let escaped = multiline_text(text, box_rect.center_x(), *font_size);
-                    let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
                     let resolved_font_family = self.font_family(font_family.as_deref());
-
-                    if *boxed {
-                        let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
-                        let box_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
-                        svg.push_str(&format!(
-                            r#"  <g{}>
-    <rect data-label-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}"/>
-    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
-  </g>
-"#,
-                            filter_attr,
-                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
-                            self.theme.corner_radius, self.theme.corner_radius,
-                            tokens.fill_color, stroke_color, box_stroke_width,
-                            box_rect.center_x(), box_rect.center_y(),
-                            tokens.text_color, resolved_font_family, font_size,
-                            escaped
-                        ));
-                    } else {
-                        let outline_attr = if *outline {
-                            format!(
-                                r#" stroke="{}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill""#,
-                                outline_color,
-                                outline_width.unwrap_or(1.8)
-                            )
-                        } else {
-                            String::new()
-                        };
-                        svg.push_str(&format!(
-                            r#"  <g{}>
-    <rect data-label-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" fill="none" stroke="none"/>
-    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central"{}>{}</text>
-  </g>
-"#,
-                            filter_attr,
-                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
-                            box_rect.center_x(), box_rect.center_y(),
-                            tokens.stroke_color, resolved_font_family, font_size,
-                            outline_attr,
-                            escaped
-                        ));
-                    }
+                    svg.push_str(&crate::skin_render::render_label_skin(
+                        annotation_index,
+                        box_rect,
+                        *skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        self.theme.corner_radius,
+                        &tokens,
+                        *shadow,
+                        *boxed,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
                 }
-                ResolvedAnnotation::Callout { box_rect, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
+                ResolvedAnnotation::Text { skin, align, box_rect, text, font_family, font_size, style, shadow, outline, outline_color, outline_width } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_text_skin(
+                        annotation_index,
+                        box_rect,
+                        *skin,
+                        *align,
+                        text,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                        multiline_text,
+                    ));
+                }
+                ResolvedAnnotation::Callout { skin, box_rect, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let key = style_key(*style);
                     let escaped = multiline_text(text, box_rect.center_x(), *font_size);
-                    let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
                     let resolved_font_family = self.font_family(font_family.as_deref());
-
-                    // Pointer arrow line
-                    svg.push_str(&format!(
-                        r#"  <line x1="{}" y1="{}" x2="{}" y2="{}" stroke="{}" stroke-width="{}" stroke-linecap="round" marker-end="url(#arrowhead-{})"/>
-"#,
-                        arrow_start.x, arrow_start.y, arrow_end.x, arrow_end.y, tokens.stroke_color, tokens.stroke_width, key
+                    svg.push_str(&crate::skin_render::render_callout_skin(
+                        annotation_index,
+                        box_rect,
+                        *arrow_start,
+                        *arrow_end,
+                        *skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        self.theme.corner_radius,
+                        &tokens,
+                        key,
+                        *shadow,
+                        *boxed,
+                        *outline,
+                        outline_color,
+                        *outline_width,
                     ));
-
-                    // Label Box and Text
-                    if *boxed {
-                        let stroke_color = if *outline { outline_color.as_str() } else { tokens.stroke_color };
-                        let box_stroke_width = if *outline { outline_width.unwrap_or(1.5) } else { 1.5 };
-                        svg.push_str(&format!(
-                            r#"  <g{}>
-    <rect data-callout-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" stroke="{}" stroke-width="{}"/>
-    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central">{}</text>
-  </g>
-"#,
-                            filter_attr,
-                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
-                            self.theme.corner_radius, self.theme.corner_radius,
-                            tokens.fill_color, stroke_color, box_stroke_width,
-                            box_rect.center_x(), box_rect.center_y(),
-                            tokens.text_color, resolved_font_family, font_size,
-                            escaped
-                        ));
-                    } else {
-                        let outline_attr = if *outline {
-                            format!(
-                                r#" stroke="{}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill""#,
-                                outline_color,
-                                outline_width.unwrap_or(1.8)
-                            )
-                        } else {
-                            String::new()
-                        };
-                        svg.push_str(&format!(
-                            r#"  <g{}>
-    <rect data-callout-index="{annotation_index}" x="{}" y="{}" width="{}" height="{}" fill="none" stroke="none"/>
-    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central"{}>{}</text>
-  </g>
-"#,
-                            filter_attr,
-                            box_rect.x, box_rect.y, box_rect.width, box_rect.height,
-                            box_rect.center_x(), box_rect.center_y(),
-                            tokens.stroke_color, resolved_font_family, font_size,
-                            outline_attr,
-                            escaped
-                        ));
-                    }
                 }
-                ResolvedAnnotation::Badge { center, radius, label, font_family, font_size, style, shadow, outline, outline_color, outline_width, .. } => {
+                ResolvedAnnotation::Badge { skin, center, radius, label, font_family, font_size, style, shadow, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     let escaped = escape_xml(label);
-                    let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
                     let resolved_font_family = self.font_family(font_family.as_deref());
-                    let circle_stroke = if *outline {
-                        format!(r#" stroke="{}" stroke-width="{}""#, outline_color, outline_width.unwrap_or(2.0))
-                    } else {
-                        r#" stroke="none""#.to_string()
-                    };
-
-                    svg.push_str(&format!(
-                        r#"  <g{}>
-    <circle data-badge-index="{annotation_index}" cx="{}" cy="{}" r="{}" fill="{}"{}/>
-    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="bold" text-anchor="middle" dominant-baseline="central">{}</text>
-  </g>
-"#,
-                        filter_attr,
-                        center.x, center.y, radius,
-                        tokens.fill_color, circle_stroke,
-                        center.x, center.y,
-                        tokens.text_color, resolved_font_family, font_size,
-                        escaped
+                    svg.push_str(&crate::skin_render::render_badge_skin(
+                        annotation_index,
+                        *center,
+                        *radius,
+                        *skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
                     ));
                 }
                 ResolvedAnnotation::StepArrow {
+                    skin,
                     center,
                     radius,
                     label,
@@ -785,13 +1322,7 @@ impl SvgRenderer {
                     let sw = stroke_width.unwrap_or(tokens.stroke_width);
                     let key = style_key(*style);
                     let escaped = escape_xml(label);
-                    let filter_attr = if *shadow { r#" filter="url(#markits-shadow)""# } else { "" };
                     let resolved_font_family = self.font_family(font_family.as_deref());
-                    let circle_stroke = if *outline {
-                        format!(r#" stroke="{}" stroke-width="{}""#, outline_color, outline_width.unwrap_or(2.0))
-                    } else {
-                        r#" stroke="none""#.to_string()
-                    };
 
                     // 1. Pointer arrow line connecting badge to target
                     svg.push_str(&format!(
@@ -800,19 +1331,20 @@ impl SvgRenderer {
                         arrow_start.x, arrow_start.y, arrow_end.x, arrow_end.y, tokens.stroke_color, sw, key
                     ));
 
-                    // 2. Circular step badge
-                    svg.push_str(&format!(
-                        r#"  <g{}>
-    <circle data-badge-index="{annotation_index}" cx="{}" cy="{}" r="{}" fill="{}"{}/>
-    <text x="{}" y="{}" fill="{}" font-family="{}" font-size="{}" font-weight="bold" text-anchor="middle" dominant-baseline="central">{}</text>
-  </g>
-"#,
-                        filter_attr,
-                        center.x, center.y, radius,
-                        tokens.fill_color, circle_stroke,
-                        center.x, center.y,
-                        tokens.text_color, resolved_font_family, font_size,
-                        escaped
+                    // 2. Step badge using selected BadgeSkin
+                    svg.push_str(&crate::skin_render::render_badge_skin(
+                        annotation_index,
+                        *center,
+                        *radius,
+                        *skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
                     ));
                 }
                 ResolvedAnnotation::Pin { head_center, head_radius, tip, icon, text, font_family, font_size, text_rect, style, shadow, outline, outline_color, outline_width } => {
@@ -933,6 +1465,116 @@ impl SvgRenderer {
                         }
                     }
                 }
+                ResolvedAnnotation::StepCallout { skin, badge_skin, box_rect, badge_center, badge_radius, step_label, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let text_cx = box_rect.x + badge_radius * 2.0 + 4.0 + (box_rect.width - badge_radius * 2.0 - 4.0).max(20.0) * 0.5;
+                    let escaped = multiline_text(text, text_cx, *font_size);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_step_callout(
+                        annotation_index,
+                        box_rect,
+                        *badge_center,
+                        *badge_radius,
+                        &escape_xml(step_label),
+                        *arrow_start,
+                        *arrow_end,
+                        *skin,
+                        *badge_skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        self.theme.corner_radius,
+                        &tokens,
+                        key,
+                        *shadow,
+                        *boxed,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Magnifier { target, lens_center, radius, zoom, shape, style, shadow, outline, outline_color, outline_width } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    svg.push_str(&crate::skin_render::render_magnifier_svg(
+                        annotation_index,
+                        target,
+                        *lens_center,
+                        *radius,
+                        *zoom,
+                        *shape,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Keycap { box_rect, keys, skin, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_keycap(
+                        annotation_index,
+                        box_rect,
+                        keys,
+                        *skin,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::ActionIcon { center, end, action, text, size, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_action_icon(
+                        annotation_index,
+                        *center,
+                        *end,
+                        *action,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        key,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Status { center, kind, skin, text, size, font_family, font_size, shadow, .. } => {
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_status_mark(
+                        annotation_index,
+                        *center,
+                        *kind,
+                        *skin,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Dimension { start, end, skin, label, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_dimension_mark(
+                        annotation_index,
+                        *start,
+                        *end,
+                        *skin,
+                        label,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
                 _ => {}
             }
         }
@@ -949,7 +1591,7 @@ impl Scene {
         let visible = self.visible_scene();
         let layout_engine = LayoutEngine::new();
         let resolved = layout_engine.layout_scene(&visible);
-        let renderer = SvgRenderer::new();
+        let renderer = SvgRenderer::with_theme(Theme::from_id(self.theme.unwrap_or_default()));
         Ok(renderer.render_scene(&resolved))
     }
 }
@@ -966,7 +1608,7 @@ pub fn render_debug_from_json(json_str: &str) -> Result<String> {
     let scene = scene.visible_scene();
     let engine = LayoutEngine::new();
     let resolved = engine.layout_scene(&scene);
-    let mut svg = SvgRenderer::new().render_scene(&resolved);
+    let mut svg = SvgRenderer::with_theme(Theme::from_id(scene.theme.unwrap_or_default())).render_scene(&resolved);
     let mut overlay = String::from("  <g id=\"markits-layout-debug\" font-family=\"monospace\" pointer-events=\"none\">\n");
     for (index, ann) in resolved.annotations.iter().enumerate() {
         if let ResolvedAnnotation::Label { box_rect, .. } | ResolvedAnnotation::Callout { box_rect, .. } = ann {
@@ -997,7 +1639,7 @@ pub fn render_with_layout_from_json(json_str: &str) -> Result<RenderResult> {
         .filter(|(index, _)| !scene.hidden_annotations.contains(index))
         .map(|(_, id)| id);
     let resolved = LayoutEngine::new().layout_scene(&scene.visible_scene());
-    let svg = SvgRenderer::new().render_scene(&resolved);
+    let svg = SvgRenderer::with_theme(Theme::from_id(scene.theme.unwrap_or_default())).render_scene(&resolved);
     let elements = resolved.annotations.iter().zip(ids).map(|(annotation, id)| {
         let (bounds, arrow_path) = element_geometry(annotation);
         LayoutElement { id, bounds, arrow_path }
@@ -1041,16 +1683,28 @@ mod tests {
                 ("classic", "class=\"classic-arrow-head\""),
                 ("sketch", "fill=\"url(#arrow-hatch-primary)\""),
                 ("bold", "fill=\"#"),
+                ("fat", "stroke-linecap=\"round\""),
+                ("block", "fill=\"none\""),
+                ("block-3d", "fill=\"url(#arrow-hatch-primary)\""),
+                ("wavy", "stroke-linecap=\"round\""),
+                ("zigzag", "stroke-linejoin=\"round\""),
+                ("loop", "stroke-linecap=\"round\""),
+                ("chevron", "stroke-linecap=\"round\""),
+                ("double", "fill=\"#"),
+                ("feathered", " Z\""),
+                ("brush", "fill=\"#"),
+                ("elbow", "stroke-linecap=\"round\""),
             ] {
-                let json = format!("{{\"canvas\":{{\"width\":100,\"height\":80}},\"annotations\":[{{\"type\":\"{arrow_type}\",{geometry},\"arrow_skin\":\"{skin}\"}}]}}");
+                let json = format!("{{\"canvas\":{{\"width\":200,\"height\":140}},\"annotations\":[{{\"type\":\"{arrow_type}\",{geometry},\"arrow_skin\":\"{skin}\",\"outline\":true}}]}}");
                 let svg = render_from_json(&json).unwrap();
                 assert!(svg.contains(expected), "{arrow_type} {skin}");
-                if skin == "sketch" {
+                if skin == "sketch" || skin == "block-3d" {
                     assert!(svg.contains("<pattern id=\"arrow-hatch-primary\""));
                 }
                 if skin != "classic" {
                     let arrow_layer = svg.split("<!-- Layer 3").next().unwrap_or(&svg);
                     assert!(arrow_layer.contains("<path d=\"M "), "{arrow_type} {skin}");
+                    assert!(arrow_layer.contains("class=\"skin-arrow-halo\""), "{arrow_type} {skin} outline");
                     assert!(!arrow_layer.contains("marker-end=\"url(#arrowhead-bold"));
                 }
             }
@@ -1076,6 +1730,7 @@ mod tests {
     fn test_svg_root_and_viewbox() {
         let scene = Scene {
             canvas: Canvas { width: 1920, height: 1080 },
+            theme: None,
             shadow: true,
             outline: None,
             outline_color: None,
@@ -1406,5 +2061,68 @@ mod tests {
         // Unboxed label & callout use paint-order stroke fill with custom colors/widths
         assert!(svg.contains(r##"stroke="#000000" stroke-width="3" stroke-linejoin="round" paint-order="stroke fill">Bare Label"##));
         assert!(svg.contains(r##"stroke="#112233" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke fill">Bare Callout"##));
+    }
+
+    #[test]
+    fn all_mark_skins_text_and_themes_render_svg() {
+        for skin in ["classic", "sketch", "double", "bracket", "marker", "neon", "tape", "stamp", "hatched"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"rect","target":[20,20,120,60],"skin":"{skin}"}},{{"type":"circle","target":[180,20,80,80],"skin":"{skin}"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.starts_with("<svg"), "shape skin {skin}");
+        }
+        for skin in ["classic", "sketch", "speech", "cloud", "sticky", "pill", "cyber", "minimal"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"callout","target":[100,100,80,40],"text":"Note","skin":"{skin}","target_skin":"sketch"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.contains("Note"), "callout skin {skin}");
+            assert!(svg.contains("shape-skin-sketch"), "callout target_skin sketch");
+        }
+        for skin in ["classic", "sketch", "pill", "tag", "ribbon", "sticky", "outlined", "cyber"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"label","target":[100,100,80,40],"text":"Lbl","skin":"{skin}"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.contains("Lbl"), "label skin {skin}");
+        }
+        for skin in ["plain", "heading", "marker", "underline", "box", "sketch-box", "pill", "tag", "ribbon", "sticky", "outlined", "cyber", "stamp", "sticker", "neon"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"text","at":[50,50],"text":"Hello","skin":"{skin}","align":"center"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.contains("Hello"), "text skin {skin}");
+            assert!(svg.contains("data-text-index="), "text skin {skin}");
+        }
+        for skin in ["classic", "sketch", "ring", "square", "hexagon", "diamond", "ribbon", "double-ring"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"badge","target":[100,100,40,40],"step":3,"skin":"{skin}","target_box":true,"target_skin":"bracket"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.contains("data-badge-index="), "badge skin {skin}");
+            assert!(svg.contains("shape-skin-bracket"), "badge target_skin bracket");
+        }
+        for skin in ["pixel", "blur", "solid", "frosted", "hatched", "dots"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"mosaic","target":[20,20,80,50],"skin":"{skin}"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.starts_with("<svg"), "mosaic skin {skin}");
+        }
+        for skin in ["classic", "glow", "dashed-frame", "bracket-frame", "vignette", "warm"] {
+            let json = format!(r#"{{"canvas":{{"width":400,"height":300}},"annotations":[{{"type":"spotlight","target":[40,40,120,80],"skin":"{skin}"}}]}}"#);
+            let svg = render_from_json(&json).unwrap();
+            assert!(svg.contains(&format!("spotlight-skin-{skin}")), "spotlight skin {skin}");
+        }
+        let cyber_svg = render_from_json(r#"{"canvas":{"width":400,"height":300},"theme":"cyber","annotations":[{"type":"rect","target":[20,20,100,60],"style":"primary"}]}"#).unwrap();
+        assert!(cyber_svg.contains("#00f0ff"), "cyber theme primary color should be #00f0ff");
+
+        let manual_pack = render_from_json(r#"{
+            "canvas":{"width":600,"height":400},
+            "annotations":[
+                {"type":"step-callout","target":[40,40,100,40],"step":1,"text":"Click Save","skin":"speech","badge_skin":"hexagon","target_skin":"sketch"},
+                {"type":"magnifier","target":[200,100,40,40],"zoom":2.5,"radius":55,"shape":"circle"},
+                {"type":"keycap","at":[40,220],"keys":["Ctrl","Shift","S"],"skin":"classic"},
+                {"type":"action-icon","at":[300,260],"end":[420,260],"action":"drag","text":"Drop here"},
+                {"type":"status","at":[120,320],"kind":"ok","skin":"stamp","text":"推奨"},
+                {"type":"dimension","start":[240,340],"end":[480,340],"skin":"blueprint"}
+            ]
+        }"#).unwrap();
+        assert!(manual_pack.contains("Click Save"));
+        assert!(manual_pack.contains("data-magnifier-lens="));
+        assert!(manual_pack.contains("data-keycap-index="));
+        assert!(manual_pack.contains("data-action-icon-index="));
+        assert!(manual_pack.contains("data-status-index="));
+        assert!(manual_pack.contains("data-dimension-index="));
+        assert!(manual_pack.contains("240px"));
     }
 }

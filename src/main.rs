@@ -62,6 +62,31 @@ enum Commands {
         #[arg(short, long)]
         output: std::path::PathBuf,
     },
+    /// Recursively strip MarkIts editing metadata from a directory or image for release
+    Sanitize {
+        /// Directory or image file to sanitize
+        input: std::path::PathBuf,
+        /// Destination directory or file (mirrors directory structure; copies clean images unchanged)
+        #[arg(short = 'o', long = "out", alias = "output", conflicts_with = "in_place")]
+        out: Option<std::path::PathBuf>,
+        /// Strip metadata in-place only on files containing MarkIts editing metadata
+        #[arg(long, conflicts_with = "out")]
+        in_place: bool,
+        /// Report which files would be sanitized without writing any changes
+        #[arg(long)]
+        dry_run: bool,
+        /// Output machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify a directory or image contains no MarkIts editing metadata (exits 1 if any found)
+    CheckClean {
+        /// Directory or image file to inspect
+        path: std::path::PathBuf,
+        /// Output machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
     /// Render annotation JSON into SVG or an annotated PNG, WebP, or JPEG XL
     Render {
         /// Path to JSON file, or '-' to read from standard input
@@ -87,6 +112,9 @@ enum Commands {
         /// Margin in pixels around annotation bounding box when cropping
         #[arg(long, default_value = "32")]
         crop_margin: u32,
+        /// Theme preset override: standard, sketch, pop, minimal, manual, pastel, cyber, retro, blueprint, highlighter
+        #[arg(long)]
+        theme: Option<String>,
     },
     /// Validate semantic annotation JSON without rendering
     Validate {
@@ -128,9 +156,21 @@ enum Commands {
         /// Target UI element name (e.g. "保存", "検索") or rectangle [x, y, w, h]
         #[arg(long)]
         target: String,
-        /// Mark: pin, rect, rounded-rect, circle, callout, spotlight, bullseye, arrow, bezier-arrow, step-arrow, badge, label, mosaic, divider
+        /// Mark: pin, rect, rounded-rect, circle, callout, spotlight, bullseye, arrow, bezier-arrow, step-arrow, badge, label, text, mosaic, divider
         #[arg(long, default_value = "pin")]
         mark: String,
+        /// Visual skin for the mark (e.g. sketch, bracket, cloud, neon, elbow, marker, hexagon, frosted)
+        #[arg(long)]
+        skin: Option<String>,
+        /// Target box shape skin for callout/badge (classic, sketch, double, bracket, marker, neon, tape, stamp, hatched)
+        #[arg(long)]
+        target_skin: Option<String>,
+        /// Text alignment for text marks: left, center, right
+        #[arg(long)]
+        align: Option<String>,
+        /// Theme preset: standard, sketch, pop, minimal, manual, pastel, cyber, retro, blueprint, highlighter
+        #[arg(long)]
+        theme: Option<String>,
         /// Label or description text for the mark
         #[arg(long)]
         text: Option<String>,
@@ -164,9 +204,12 @@ enum Commands {
         output: std::path::PathBuf,
         #[arg(long)]
         uimap: Option<std::path::PathBuf>,
-        /// JSON object of default style, position, shadow, outline and stroke_width
+        /// JSON object of default theme, style, skin, target_skin, align, position, shadow, outline and stroke_width
         #[arg(long)]
         template: Option<std::path::PathBuf>,
+        /// Theme preset: standard, sketch, pop, minimal, manual, pastel, cyber, retro, blueprint, highlighter
+        #[arg(long)]
+        theme: Option<String>,
     },
     /// Capture numbered screenshots after an optional delay
     CaptureSeries {
@@ -250,9 +293,21 @@ enum Commands {
         /// Target UI element name (e.g. "保存", "保存ボタン") or rectangle [x, y, w, h] to annotate immediately
         #[arg(long)]
         target: Option<String>,
-        /// Annotation mark type: rect, rounded-rect, pin, circle, callout, spotlight, bullseye, arrow
+        /// Annotation mark type: rect, rounded-rect, pin, circle, callout, spotlight, bullseye, arrow, bezier-arrow, badge, label, text, mosaic, divider
         #[arg(long, default_value = "rect")]
         mark: String,
+        /// Visual skin for the mark (e.g. sketch, bracket, cloud, neon, elbow, marker, hexagon, frosted)
+        #[arg(long)]
+        skin: Option<String>,
+        /// Target box shape skin for callout/badge (classic, sketch, double, bracket, marker, neon, tape, stamp, hatched)
+        #[arg(long)]
+        target_skin: Option<String>,
+        /// Text alignment for text marks: left, center, right
+        #[arg(long)]
+        align: Option<String>,
+        /// Theme preset: standard, sketch, pop, minimal, manual, pastel, cyber, retro, blueprint, highlighter
+        #[arg(long)]
+        theme: Option<String>,
         /// Label or description text for the mark
         #[arg(long)]
         text: Option<String>,
@@ -272,8 +327,54 @@ enum Commands {
         #[arg(long, default_value = "32")]
         crop_margin: u32,
     },
+    /// List available theme presets and mark skins
+    Themes {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the bundled Markdown manual for AI/LLM use
     Manual,
+}
+
+fn apply_cli_mark_skin_args(
+    anno_obj: &mut serde_json::Map<String, serde_json::Value>,
+    mark: &str,
+    skin: Option<String>,
+    target_skin: Option<String>,
+    align: Option<String>,
+) {
+    if let Some(s) = skin {
+        if matches!(mark, "arrow" | "bezier-arrow") {
+            anno_obj.insert("arrow_skin".to_string(), serde_json::Value::String(s));
+        } else if mark == "magnifier" {
+            anno_obj.insert("shape".to_string(), serde_json::Value::String(s));
+        } else if mark == "action-icon" {
+            anno_obj.insert("action".to_string(), serde_json::Value::String(s));
+        } else if matches!(
+            mark,
+            "rect" | "rounded-rect" | "circle" | "callout" | "step-callout" | "label" | "text" | "badge" | "keycap" | "status" | "dimension" | "mosaic" | "spotlight"
+        ) {
+            anno_obj.insert("skin".to_string(), serde_json::Value::String(s));
+        }
+    }
+    if let Some(ts) = target_skin {
+        if matches!(mark, "callout" | "step-callout" | "badge") {
+            anno_obj.insert("target_skin".to_string(), serde_json::Value::String(ts));
+        }
+    }
+    if let Some(al) = align {
+        if mark == "text" {
+            anno_obj.insert("align".to_string(), serde_json::Value::String(al));
+        }
+    }
+}
+
+fn inject_theme_into_json(json_str: &str, theme: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let mut val: serde_json::Value = serde_json::from_str(json_str)?;
+    let obj = val.as_object_mut().ok_or("Scene JSON must be an object")?;
+    obj.insert("theme".to_string(), serde_json::Value::String(theme.to_string()));
+    Ok(serde_json::to_string(&val)?)
 }
 
 fn read_input(input: &str) -> Result<String, Box<dyn std::error::Error>> {
@@ -342,6 +443,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             fs::write(&output, stripped)?;
             println!("Saved image without MarkIts metadata: {}", output.display());
         }
+        Commands::Sanitize {
+            input,
+            out,
+            in_place,
+            dry_run,
+            json,
+        } => {
+            cli_commands::sanitize(&input, out.as_deref(), in_place, dry_run, json)?;
+        }
+        Commands::CheckClean { path, json } => {
+            let is_clean = cli_commands::check_clean(&path, json)?;
+            if !is_clean {
+                std::process::exit(1);
+            }
+        }
         Commands::Render {
             input,
             layout_json,
@@ -351,8 +467,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output,
             crop,
             crop_margin,
+            theme,
         } => {
             let mut json_content = read_input(&input)?;
+            if let Some(theme_name) = theme {
+                json_content = inject_theme_into_json(&json_content, &theme_name)?;
+            }
             if let Some(uimap_path) = uimap {
                 if let Some(ref image_path) = image {
                     let info = raster::inspect_image(image_path)?;
@@ -498,6 +618,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             image,
             target,
             mark,
+            skin,
+            target_skin,
+            align,
+            theme,
             text,
             step,
             style,
@@ -525,24 +649,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
             let mut anno_obj = serde_json::Map::new();
             anno_obj.insert("type".to_string(), serde_json::Value::String(mark.clone()));
-            anno_obj.insert("target".to_string(), target_val);
+            if matches!(mark.as_str(), "text" | "keycap" | "action-icon" | "status") && target_val.as_array().is_some_and(|a| a.len() == 2) {
+                anno_obj.insert("at".to_string(), target_val);
+            } else {
+                anno_obj.insert("target".to_string(), target_val);
+            }
             anno_obj.insert("style".to_string(), serde_json::Value::String(style));
+            apply_cli_mark_skin_args(&mut anno_obj, &mark, skin, target_skin, align);
             if matches!(
                 mark.as_str(),
-                "arrow" | "label" | "callout" | "badge" | "pin" | "step-arrow" | "bezier-arrow"
+                "arrow" | "label" | "callout" | "step-callout" | "badge" | "pin" | "step-arrow" | "bezier-arrow"
             ) {
                 anno_obj.insert("position".to_string(), serde_json::Value::String(position));
             }
             if let Some(t) = text {
                 if !matches!(
                     mark.as_str(),
-                    "rect" | "rounded-rect" | "spotlight" | "circle"
+                    "rect" | "rounded-rect" | "spotlight" | "circle" | "magnifier"
                 ) {
                     anno_obj.insert("text".to_string(), serde_json::Value::String(t));
                 }
             }
             if let Some(value) = step {
-                if matches!(mark.as_str(), "badge" | "step-arrow") {
+                if matches!(mark.as_str(), "badge" | "step-arrow" | "step-callout") {
                     anno_obj.insert("step".to_string(), serde_json::json!(value));
                 }
             }
@@ -552,6 +681,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "canvas".to_string(),
                 serde_json::json!({"width": info.width, "height": info.height}),
             );
+            if let Some(theme_name) = theme {
+                scene_obj.insert("theme".to_string(), serde_json::Value::String(theme_name));
+            }
             if let Some(elements) = effective_uimap {
                 scene_obj.insert("uimap".to_string(), serde_json::to_value(elements)?);
             }
@@ -577,10 +709,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output,
             uimap,
             template,
+            theme,
         } => {
             let info = raster::inspect_image(&image)?;
             let marks_value: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&marks)?)?;
+            let mut resolved_theme = theme.or_else(|| {
+                marks_value
+                    .get("theme")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+            });
             let mut annotations = if let Some(items) = marks_value.as_array() {
                 items.clone()
             } else {
@@ -598,6 +737,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let defaults = defaults
                     .as_object()
                     .ok_or("Template must be a JSON object")?;
+                if resolved_theme.is_none() {
+                    resolved_theme = defaults
+                        .get("theme")
+                        .and_then(|v| v.as_str())
+                        .map(String::from);
+                }
                 for mark in &mut annotations {
                     let object = mark
                         .as_object_mut()
@@ -609,6 +754,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .to_string();
                     for key in [
                         "style",
+                        "skin",
+                        "target_skin",
+                        "align",
                         "position",
                         "shadow",
                         "outline",
@@ -618,19 +766,45 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "boxed",
                         "stroke_width",
                         "line_style",
+                        "fill_style",
                         "arrowhead",
                         "arrow_skin",
                         "font_family",
                         "font_size",
                     ] {
                         let supported = match key {
-                            "position" | "font_family" | "font_size" => matches!(
+                            "skin" => matches!(
+                                mark_type.as_str(),
+                                "rect"
+                                    | "rounded-rect"
+                                    | "circle"
+                                    | "callout"
+                                    | "label"
+                                    | "text"
+                                    | "badge"
+                                    | "mosaic"
+                                    | "spotlight"
+                            ),
+                            "target_skin" => matches!(mark_type.as_str(), "callout" | "badge"),
+                            "align" => mark_type == "text",
+                            "position" => matches!(
                                 mark_type.as_str(),
                                 "arrow"
                                     | "bezier-arrow"
                                     | "callout"
                                     | "pin"
                                     | "label"
+                                    | "badge"
+                                    | "step-arrow"
+                            ),
+                            "font_family" | "font_size" => matches!(
+                                mark_type.as_str(),
+                                "arrow"
+                                    | "bezier-arrow"
+                                    | "callout"
+                                    | "pin"
+                                    | "label"
+                                    | "text"
                                     | "badge"
                                     | "step-arrow"
                             ),
@@ -648,9 +822,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     | "rect"
                                     | "rounded-rect"
                                     | "circle"
+                                    | "badge"
                                     | "step-arrow"
                             ),
-                            "line_style" | "arrowhead" | "arrow_skin" => {
+                            "line_style" => matches!(
+                                mark_type.as_str(),
+                                "arrow" | "bezier-arrow" | "rect" | "rounded-rect" | "circle"
+                            ),
+                            "fill_style" => {
+                                matches!(mark_type.as_str(), "rect" | "rounded-rect" | "circle")
+                            }
+                            "arrowhead" | "arrow_skin" => {
                                 matches!(mark_type.as_str(), "arrow" | "bezier-arrow")
                             }
                             _ => true,
@@ -676,6 +858,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "canvas": {"width": info.width, "height": info.height},
                 "annotations": annotations
             });
+            if let Some(theme_name) = resolved_theme {
+                scene["theme"] = serde_json::Value::String(theme_name);
+            }
             if let Some(elements) = effective_uimap {
                 scene["uimap"] = serde_json::to_value(elements)?;
             }
@@ -734,6 +919,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             height,
             target,
             mark,
+            skin,
+            target_skin,
+            align,
+            theme,
             text,
             step,
             style,
@@ -889,8 +1078,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
                 let mut anno_obj = serde_json::Map::new();
                 anno_obj.insert("type".to_string(), serde_json::Value::String(mark.clone()));
-                anno_obj.insert("target".to_string(), target_val);
+                if mark == "text" && target_val.as_array().is_some_and(|a| a.len() == 2) {
+                    anno_obj.insert("at".to_string(), target_val);
+                } else {
+                    anno_obj.insert("target".to_string(), target_val);
+                }
                 anno_obj.insert("style".to_string(), serde_json::Value::String(style));
+                apply_cli_mark_skin_args(&mut anno_obj, &mark, skin, target_skin, align);
                 if matches!(
                     mark.as_str(),
                     "arrow" | "label" | "callout" | "badge" | "pin" | "step-arrow" | "bezier-arrow"
@@ -916,6 +1110,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "canvas".to_string(),
                     serde_json::json!({"width": captured.width, "height": captured.height}),
                 );
+                if let Some(theme_name) = theme {
+                    scene_obj.insert("theme".to_string(), serde_json::Value::String(theme_name));
+                }
                 if let Some(elements) = effective_uimap {
                     scene_obj.insert("uimap".to_string(), serde_json::to_value(elements)?);
                 }
@@ -962,6 +1159,44 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             height,
             output,
         } => cli_commands::crop(&image, &output, x, y, width, height, editing_metadata)?,
+        Commands::Themes { json } => {
+            let catalog = serde_json::json!({
+                "themes": [
+                    "standard", "sketch", "pop", "minimal", "manual",
+                    "pastel", "cyber", "retro", "blueprint", "highlighter"
+                ],
+                "skins": {
+                    "arrow": ["classic", "sketch", "bold", "fat", "block", "block-3d", "wavy", "zigzag", "loop", "chevron", "double", "feathered", "brush", "elbow"],
+                    "shape": ["classic", "sketch", "double", "bracket", "marker", "neon", "tape", "stamp", "hatched"],
+                    "callout": ["classic", "sketch", "speech", "cloud", "sticky", "pill", "cyber", "minimal"],
+                    "label": ["classic", "sketch", "pill", "tag", "ribbon", "sticky", "outlined", "cyber"],
+                    "text": ["plain", "heading", "marker", "underline", "box", "sketch-box", "pill", "tag", "ribbon", "sticky", "outlined", "cyber", "stamp", "sticker", "neon"],
+                    "badge": ["classic", "sketch", "ring", "square", "hexagon", "diamond", "ribbon", "double-ring"],
+                    "mosaic": ["pixel", "blur", "solid", "frosted", "hatched", "dots"],
+                    "spotlight": ["classic", "glow", "dashed-frame", "bracket-frame", "vignette", "warm"],
+                    "magnifier": ["circle", "rounded-rect"],
+                    "keycap": ["classic", "dark", "sketch", "flat", "cyber"],
+                    "action-icon": ["left-click", "right-click", "double-click", "drag", "scroll"],
+                    "status_kind": ["ok", "ng", "warning", "tip"],
+                    "status": ["badge", "stamp", "pill", "minimal"],
+                    "dimension": ["classic", "dashed", "blueprint"]
+                }
+            });
+            if json {
+                println!("{}", serde_json::to_string_pretty(&catalog)?);
+            } else {
+                println!("Themes:");
+                println!("  standard, sketch, pop, minimal, manual, pastel, cyber, retro, blueprint, highlighter\n");
+                println!("Skins:");
+                println!("  arrow/bezier-arrow : classic, sketch, bold, fat, block, block-3d, wavy, zigzag, loop, chevron, double, feathered, brush, elbow");
+                println!("  rect/circle/target : classic, sketch, double, bracket, marker, neon, tape, stamp, hatched");
+                println!("  callout            : classic, sketch, speech, cloud, sticky, pill, cyber, minimal");
+                println!("  text               : plain, heading, marker, underline, box, sketch-box, pill, tag, ribbon, sticky, outlined, cyber, stamp, sticker, neon");
+                println!("  badge              : classic, sketch, ring, square, hexagon, diamond, ribbon, double-ring");
+                println!("  mosaic             : pixel, blur, solid, frosted, hatched, dots");
+                println!("  spotlight          : classic, glow, dashed-frame, bracket-frame, vignette, warm");
+            }
+        }
         Commands::Manual => print!("{}", include_str!("../docs/AI_MANUAL.md")),
     }
 

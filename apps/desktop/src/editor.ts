@@ -1,8 +1,44 @@
 import { t } from './i18n.ts';
-import { Annotation, BezierArrowAnnotation, ArrowAnnotation, Scene, SemanticStyle, PositionHint, DetectedUiElement } from './types.ts';
+import { Annotation, ArrowSkin, BezierArrowAnnotation, ArrowAnnotation, Scene, SemanticStyle, PositionHint, DetectedUiElement, ThemeId } from './types.ts';
 import { encodeAnnotations, decodeAnnotations, offsetAnnotations } from './annotation-clipboard.ts';
 import { importAnnotations } from './annotation-import.ts';
 import { offsetAnnotation, reorderLayerState, selectLayerRange, toggleBulkVisibility } from './layer-ops.ts';
+import { ARROW_SKIN_IDS, ARROW_SKIN_OPTIONS, MarkSkinPreviewKind, renderAnnotationThumbnailSvg, renderArrowSkinPreviewSvg, renderMarkSkinPreviewSvg } from './mark-thumbnails.ts';
+import {
+  BADGE_SKIN_OPTIONS,
+  CALLOUT_SKIN_OPTIONS,
+  DIMENSION_SKIN_OPTIONS,
+  GESTURE_ACTION_OPTIONS,
+  KEYCAP_SKIN_OPTIONS,
+  LABEL_SKIN_OPTIONS,
+  MAGNIFIER_SHAPE_OPTIONS,
+  MOSAIC_SKIN_OPTIONS,
+  SHAPE_SKIN_OPTIONS,
+  SPOTLIGHT_SKIN_OPTIONS,
+  STATUS_KIND_OPTIONS,
+  STATUS_SKIN_OPTIONS,
+  SkinOption,
+  TEXT_ALIGN_OPTIONS,
+  TEXT_SKIN_OPTIONS,
+  THEME_PRESETS,
+  applyThemeToAnnotation,
+  getThemeColors,
+  getThemePreset,
+  getThemeToolDefaults,
+  isThemeId,
+} from './themes.ts';
+import {
+  DRAWABLE_TOOL_LABELS,
+  DrawableTool,
+  ToolStyleDefaults,
+  applyToolDefaults,
+  getDefaultToolStyles,
+  isDrawableTool,
+  loadActiveTheme,
+  loadToolDefaults,
+  saveActiveTheme,
+  saveToolDefaults,
+} from './tool-defaults.ts';
 
 const STYLE_LABELS: Record<SemanticStyle, string> = {
   primary: t('標準'), secondary: t('補助'), warning: t('注意'), danger: t('危険'),
@@ -12,6 +48,17 @@ const STYLE_LABELS: Record<SemanticStyle, string> = {
 function escapeXml(str: string): string {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function contrastTextForHex(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return '#ffffff';
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luma > 165 ? '#0f172a' : '#ffffff';
 }
 
 
@@ -71,8 +118,16 @@ export class AnnotationEditor {
   private cropPresetRatio: number | null = null;
   private cropViewScale: { x: number; y: number } | null = null;
 
+  private activeTheme: ThemeId = loadActiveTheme(
+    typeof localStorage !== 'undefined' ? localStorage : null
+  );
+  private toolDefaults: Record<DrawableTool, ToolStyleDefaults> = loadToolDefaults(
+    typeof localStorage !== 'undefined' ? localStorage : null
+  );
+
   private scene: Scene = {
     canvas: { width: 800, height: 600 },
+    theme: this.activeTheme,
     shadow: true,
     annotations: [],
   };
@@ -108,15 +163,16 @@ export class AnnotationEditor {
     const a = this.scene.annotations[index] as any;
     const visibleIndices = this.scene.annotations.map((_, i) => i)
       .filter(i => !this.scene.hidden_annotations?.includes(i));
-    // Badges and labels can be automatically placed outside their targets.
-    for (const element of this.svgLayerEl.querySelectorAll<SVGGraphicsElement>('circle[data-badge-index], rect[data-label-index], rect[data-callout-index]')) {
-      const renderedIndex = Number(element.dataset.labelIndex ?? element.dataset.calloutIndex ?? element.dataset.badgeIndex);
+    // Badges, labels, callouts, text, keycaps, action icons, and status stamps can use arbitrary SVG primitives per skin.
+    for (const element of this.svgLayerEl.querySelectorAll<SVGGraphicsElement>('[data-badge-index], [data-label-index], [data-callout-index], [data-text-index], [data-keycap-index], [data-action-icon-index], [data-status-index], [data-dimension-index]')) {
+      const renderedIndex = Number(element.dataset.labelIndex ?? element.dataset.textIndex ?? element.dataset.keycapIndex ?? element.dataset.actionIconIndex ?? element.dataset.statusIndex ?? element.dataset.dimensionIndex ?? element.dataset.calloutIndex ?? element.dataset.badgeIndex);
       if (visibleIndices[renderedIndex] === index) {
         const box = element.getBBox();
-        return { x: a.type === 'label' && a.at ? a.at[0] : box.x, y: a.type === 'label' && a.at ? a.at[1] : box.y, width: box.width, height: box.height };
+        const isAtMark = (a.type === 'label' || a.type === 'text' || a.type === 'keycap') && a.at;
+        return { x: isAtMark ? a.at[0] : box.x, y: isAtMark ? a.at[1] : box.y, width: box.width, height: box.height };
       }
     }
-    if (a.type === 'label') return { x: a.at?.[0] ?? 0, y: a.at?.[1] ?? 0, width: 0, height: 0 };
+    if (a.type === 'label' || a.type === 'text' || a.type === 'keycap' || a.type === 'action-icon' || a.type === 'status') return { x: a.at?.[0] ?? 0, y: a.at?.[1] ?? 0, width: 32, height: 32 };
     const points: number[][] = a.start && a.end ? [a.start, a.end, ...(a.control ? [a.control] : [])] : a.target ? [[a.target[0],a.target[1]],[a.target[0]+a.target[2],a.target[1]+a.target[3]]] : [];
     const x = Math.min(...points.map(p=>p[0])), y = Math.min(...points.map(p=>p[1]));
     return {x,y,width:Math.max(...points.map(p=>p[0]))-x,height:Math.max(...points.map(p=>p[1]))-y};
@@ -194,6 +250,97 @@ export class AnnotationEditor {
 
     this.bindEvents();
     this.bindLayerPanelEvents();
+    this.initThemeSelector();
+  }
+
+  private initThemeSelector(): void {
+    const select = document.getElementById('theme-select') as HTMLSelectElement | null;
+    const applyBtn = document.getElementById('btn-apply-theme-all') as HTMLButtonElement | null;
+    if (!select) return;
+    select.innerHTML = THEME_PRESETS.map(
+      (preset) => `<option value="${preset.id}" title="${t(preset.description)}">${t(preset.label)}</option>`
+    ).join('');
+    select.value = this.activeTheme;
+    this.updateThemeSwatches(this.activeTheme);
+
+    select.addEventListener('change', () => {
+      const next = select.value;
+      if (!isThemeId(next)) return;
+      this.setTheme(next);
+    });
+
+    applyBtn?.addEventListener('click', () => {
+      this.applyActiveThemeToExistingMarks();
+    });
+  }
+
+  private updateThemeSwatches(themeId: ThemeId): void {
+    const wrap = document.getElementById('theme-swatches');
+    if (!wrap) return;
+    const preset = getThemePreset(themeId);
+    const swatchStyles: SemanticStyle[] = ['primary', 'danger', 'warning', 'step'];
+    wrap.innerHTML = swatchStyles
+      .map((st) => {
+        const color = preset.colors[st];
+        return `<button type="button" class="theme-swatch-dot" data-swatch-style="${st}" style="background:${color}" title="${t('色を変更')}: ${STYLE_LABELS[st]}" aria-label="${STYLE_LABELS[st]}"></button>`;
+      })
+      .join('');
+    wrap.querySelectorAll<HTMLButtonElement>('[data-swatch-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const st = btn.dataset.swatchStyle as SemanticStyle;
+        if (!st) return;
+        wrap.querySelectorAll<HTMLButtonElement>('[data-swatch-style]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        if (this.selection.size > 0) {
+          for (const idx of this.selection) {
+            const ann = this.scene.annotations[idx];
+            if (ann && ann.type !== 'mosaic') {
+              (ann as any).style = st;
+            }
+          }
+          this.pushState();
+          this.updateInspector();
+          this.scheduleRender();
+        } else if (isDrawableTool(this.activeTool) && this.activeTool !== 'mosaic') {
+          this.toolDefaults[this.activeTool].style = st;
+          this.persistToolDefaults();
+          this.renderToolStyleInspector(this.activeTool);
+        } else {
+          for (const tool of Object.keys(this.toolDefaults) as DrawableTool[]) {
+            if (tool !== 'mosaic') {
+              this.toolDefaults[tool].style = st;
+            }
+          }
+          this.persistToolDefaults();
+        }
+      });
+    });
+    const select = document.getElementById('theme-select') as HTMLSelectElement | null;
+    if (select && select.value !== themeId) select.value = themeId;
+  }
+
+  public setTheme(themeId: ThemeId): void {
+    this.activeTheme = themeId;
+    saveActiveTheme(themeId, typeof localStorage !== 'undefined' ? localStorage : null);
+    this.toolDefaults = getThemeToolDefaults(themeId);
+    this.persistToolDefaults();
+    this.scene.theme = themeId;
+    this.updateThemeSwatches(themeId);
+    this.pushState();
+    this.updateInspector();
+    this.scheduleRender();
+  }
+
+  public applyActiveThemeToExistingMarks(): void {
+    if (!this.scene.annotations.length) return;
+    const themeId = this.scene.theme ?? this.activeTheme;
+    this.scene.theme = themeId;
+    this.scene.annotations = this.scene.annotations.map((ann) => applyThemeToAnnotation(ann, themeId, this.toolDefaults));
+    this.pushState();
+    this.updateHandles();
+    this.updateInspector();
+    this.scheduleRender();
   }
 
   private layerSelectionAnchor: number | null = null;
@@ -308,8 +455,11 @@ export class AnnotationEditor {
     this.clearSnapGuide();
     window.dispatchEvent(new CustomEvent('markits-tool-changed', { detail: tool }));
     if (tool !== 'select') {
+      this.selection.clear();
       this.selectedIndex = null;
       this.updateHandles();
+      this.updateInspector();
+    } else if (this.selectedIndex === null && this.selection.size === 0) {
       this.updateInspector();
     }
   }
@@ -361,9 +511,14 @@ export class AnnotationEditor {
         const parsed = JSON.parse(annotationsJson);
         this.scene = {
           canvas: { width, height },
+          theme: parsed.theme && isThemeId(parsed.theme) ? parsed.theme : this.activeTheme,
           shadow: parsed.shadow ?? true,
           ...importAnnotations(parsed.annotations, parsed.hidden_annotations),
         };
+        if (this.scene.theme) {
+          this.activeTheme = this.scene.theme;
+          this.updateThemeSwatches(this.activeTheme);
+        }
       } catch (e) {
         console.error('Failed to parse embedded annotations JSON', e);
         this.scene.annotations = [];
@@ -523,6 +678,7 @@ export class AnnotationEditor {
       annotations: this.scene.annotations.map((ann) => this.cleanAnnotation(ann)),
       hidden_annotations: this.scene.hidden_annotations?.length ? [...this.scene.hidden_annotations] : undefined,
     };
+    if (this.scene.theme) clean.theme = this.scene.theme;
     if (this.scene.outline !== undefined) clean.outline = Boolean(this.scene.outline);
     if (typeof this.scene.outline_color === 'string' && this.scene.outline_color.trim()) {
       clean.outline_color = this.scene.outline_color.trim();
@@ -624,6 +780,7 @@ export class AnnotationEditor {
       case 'rounded-rect':
       case 'circle': {
         const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
         res.target = [
           Math.round(anno.target[0]),
           Math.round(anno.target[1]),
@@ -666,8 +823,12 @@ export class AnnotationEditor {
       case 'callout':
       case 'label': {
         const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
         if (anno.type === 'label' && anno.at) res.at = anno.at.map((value: number) => Math.round(value));
-        if (anno.type === 'callout') res.target_box = anno.target_box !== false;
+        if (anno.type === 'callout') {
+          res.target_box = anno.target_box !== false;
+          if (anno.target_skin) res.target_skin = anno.target_skin;
+        }
         res.target = [
           Math.round(anno.target[0]),
           Math.round(anno.target[1]),
@@ -682,9 +843,142 @@ export class AnnotationEditor {
         copyOutline(res);
         return res;
       }
+      case 'text': {
+        const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
+        if (anno.align) res.align = anno.align;
+        if (anno.at) res.at = anno.at.map((value: number) => Math.round(value));
+        if (anno.target) {
+          res.target = [
+            Math.round(anno.target[0]),
+            Math.round(anno.target[1]),
+            Math.max(1, Math.round(anno.target[2])),
+            Math.max(1, Math.round(anno.target[3])),
+          ];
+        }
+        res.text = String(anno.text ?? '');
+        copyTypography(res);
+        if (anno.max_width !== undefined) res.max_width = Number(anno.max_width);
+        copyOutline(res);
+        return res;
+      }
+      case 'step-callout': {
+        const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
+        if (anno.badge_skin) res.badge_skin = anno.badge_skin;
+        res.target_box = anno.target_box !== false;
+        if (anno.target_skin) res.target_skin = anno.target_skin;
+        res.target = [
+          Math.round(anno.target[0]),
+          Math.round(anno.target[1]),
+          Math.max(1, Math.round(anno.target[2])),
+          Math.max(1, Math.round(anno.target[3])),
+        ];
+        if (anno.step !== undefined && anno.step !== '') {
+          res.step = parseInt(String(anno.step), 10) || 1;
+        }
+        res.text = String(anno.text ?? '');
+        copyTypography(res);
+        if (anno.position) res.position = anno.position;
+        if (anno.max_width !== undefined) res.max_width = Number(anno.max_width);
+        if (anno.box !== undefined) res.box = Boolean(anno.box);
+        copyOutline(res);
+        return res;
+      }
+      case 'magnifier': {
+        const res: any = { ...base };
+        res.target = [
+          Math.round(anno.target[0]),
+          Math.round(anno.target[1]),
+          Math.max(1, Math.round(anno.target[2])),
+          Math.max(1, Math.round(anno.target[3])),
+        ];
+        if (anno.at) res.at = anno.at.map((value: number) => Math.round(value));
+        if (anno.zoom !== undefined) res.zoom = Number(anno.zoom);
+        if (anno.radius !== undefined) res.radius = Number(anno.radius);
+        if (anno.shape) res.shape = anno.shape;
+        copyOutline(res);
+        return res;
+      }
+      case 'keycap': {
+        const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
+        if (anno.at) res.at = anno.at.map((value: number) => Math.round(value));
+        if (anno.target) {
+          res.target = [
+            Math.round(anno.target[0]),
+            Math.round(anno.target[1]),
+            Math.max(1, Math.round(anno.target[2])),
+            Math.max(1, Math.round(anno.target[3])),
+          ];
+        }
+        if (Array.isArray(anno.keys)) res.keys = anno.keys.map((k: any) => String(k));
+        if (anno.text) res.text = String(anno.text);
+        copyTypography(res);
+        copyOutline(res);
+        return res;
+      }
+      case 'action-icon': {
+        const res: any = { ...base };
+        if (anno.action) res.action = anno.action;
+        if (anno.at) res.at = anno.at.map((value: number) => Math.round(value));
+        if (anno.end) res.end = anno.end.map((value: number) => Math.round(value));
+        if (anno.target) {
+          res.target = [
+            Math.round(anno.target[0]),
+            Math.round(anno.target[1]),
+            Math.max(1, Math.round(anno.target[2])),
+            Math.max(1, Math.round(anno.target[3])),
+          ];
+        }
+        if (anno.text) res.text = String(anno.text);
+        if (anno.size !== undefined) res.size = Number(anno.size);
+        copyTypography(res);
+        copyOutline(res);
+        return res;
+      }
+      case 'status': {
+        const res: any = { ...base };
+        if (anno.kind) res.kind = anno.kind;
+        if (anno.skin) res.skin = anno.skin;
+        if (anno.at) res.at = anno.at.map((value: number) => Math.round(value));
+        if (anno.target) {
+          res.target = [
+            Math.round(anno.target[0]),
+            Math.round(anno.target[1]),
+            Math.max(1, Math.round(anno.target[2])),
+            Math.max(1, Math.round(anno.target[3])),
+          ];
+        }
+        if (anno.text) res.text = String(anno.text);
+        if (anno.size !== undefined) res.size = Number(anno.size);
+        copyTypography(res);
+        copyOutline(res);
+        return res;
+      }
+      case 'dimension': {
+        const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
+        if (anno.start) res.start = anno.start.map((value: number) => Math.round(value));
+        if (anno.end) res.end = anno.end.map((value: number) => Math.round(value));
+        if (anno.target) {
+          res.target = [
+            Math.round(anno.target[0]),
+            Math.round(anno.target[1]),
+            Math.max(1, Math.round(anno.target[2])),
+            Math.max(1, Math.round(anno.target[3])),
+          ];
+        }
+        if (anno.text) res.text = String(anno.text);
+        copyTypography(res);
+        copyOutline(res);
+        return res;
+      }
       case 'badge': {
         const res: any = { ...base };
+        if (anno.skin) res.skin = anno.skin;
         if (anno.target_box !== undefined) res.target_box = Boolean(anno.target_box);
+        if (anno.target_skin) res.target_skin = anno.target_skin;
         if (anno.stroke_width !== undefined) res.stroke_width = Number(anno.stroke_width);
         res.target = [
           Math.round(anno.target[0]),
@@ -721,6 +1015,7 @@ export class AnnotationEditor {
       case 'spotlight':
       case 'bullseye': {
         const res: any = { ...base };
+        if ((anno.type === 'mosaic' || anno.type === 'spotlight') && anno.skin) res.skin = anno.skin;
         if (anno.type === 'mosaic') res.block_size = Math.max(2, Math.min(64, Math.round(anno.block_size ?? 12)));
         res.target = [
           Math.round(anno.target[0]),
@@ -883,7 +1178,20 @@ export class AnnotationEditor {
         return button;
       };
       const detail = 'text' in annotation && annotation.text ? `: ${annotation.text}` : '';
-      addButton('select', `${index + 1}. ${annotation.type}${detail}`, t('このマークを選択'));
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'layer-select';
+      selectBtn.dataset.layerAction = 'select';
+      selectBtn.dataset.layerIndex = String(index);
+      selectBtn.title = t('このマークを選択');
+      const thumbWrap = document.createElement('span');
+      thumbWrap.className = 'layer-thumb';
+      thumbWrap.innerHTML = renderAnnotationThumbnailSvg(annotation, String(index), this.scene.theme);
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'layer-label';
+      labelSpan.textContent = `${index + 1}. ${annotation.type}${detail}`;
+      selectBtn.append(thumbWrap, labelSpan);
+      row.appendChild(selectBtn);
       addButton('visibility', hidden ? '◌' : '◉', hidden ? t('表示する') : t('非表示にする'));
       addButton('duplicate', '⧉', t('このマークを複製'));
       addButton('delete', '🗑', t('このマークを削除'));
@@ -899,6 +1207,10 @@ export class AnnotationEditor {
       this.redoStack.push(current);
       const prev = this.undoStack[this.undoStack.length - 1];
       this.scene = JSON.parse(prev);
+      if (this.scene.theme && isThemeId(this.scene.theme)) {
+        this.activeTheme = this.scene.theme;
+        this.updateThemeSwatches(this.activeTheme);
+      }
       this.selectedIndex = null;
 
       if (this.cropHistoryStack.length > 0 &&
@@ -926,6 +1238,10 @@ export class AnnotationEditor {
       const next = this.redoStack.pop()!;
       this.undoStack.push(next);
       this.scene = JSON.parse(next);
+      if (this.scene.theme && isThemeId(this.scene.theme)) {
+        this.activeTheme = this.scene.theme;
+        this.updateThemeSwatches(this.activeTheme);
+      }
       this.selectedIndex = null;
       this.render();
       this.updateInspector();
@@ -1437,7 +1753,17 @@ export class AnnotationEditor {
     for (let i = this.scene.annotations.length - 1; i >= 0; i--) {
       if (this.scene.hidden_annotations?.includes(i)) continue;
       const anno = this.scene.annotations[i];
-      if (anno.type === 'label') {
+      if (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status') {
+        const box = this.bounds(i);
+        if (box.width > 0 && box.height > 0 && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) return i;
+        continue;
+      }
+      if (anno.type === 'dimension') {
+        const start = anno.start ?? (anno.target ? [anno.target[0], anno.target[1]] : [100, 100]);
+        const end = anno.end ?? (anno.target ? [anno.target[0] + anno.target[2], anno.target[1]] : [220, 100]);
+        if (this.distToSegment({ x, y }, { x: start[0], y: start[1] }, { x: end[0], y: end[1] }) <= 18) {
+          return i;
+        }
         const box = this.bounds(i);
         if (box.width > 0 && box.height > 0 && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) return i;
         continue;
@@ -1446,6 +1772,17 @@ export class AnnotationEditor {
         const arrow = anno as ArrowAnnotation;
         const start = arrow.start ?? [100, 100];
         const end = arrow.end ?? [200, 200];
+        if (arrow.arrow_skin === 'elbow') {
+          const dx = end[0] - start[0];
+          const dy = end[1] - start[1];
+          const corner = Math.abs(dx) >= Math.abs(dy) ? { x: end[0], y: start[1] } : { x: start[0], y: end[1] };
+          if (
+            this.distToSegment({ x, y }, { x: start[0], y: start[1] }, corner) <= 18 ||
+            this.distToSegment({ x, y }, corner, { x: end[0], y: end[1] }) <= 18
+          ) {
+            return i;
+          }
+        }
         if (this.distToSegment({ x, y }, { x: start[0], y: start[1] }, { x: end[0], y: end[1] }) <= 16) {
           return i;
         }
@@ -1454,6 +1791,17 @@ export class AnnotationEditor {
         const p0 = { x: b.start[0], y: b.start[1] };
         const p1 = { x: b.control[0], y: b.control[1] };
         const p2 = { x: b.end[0], y: b.end[1] };
+        if (b.arrow_skin === 'elbow') {
+          const dHv = Math.abs(p1.y - p0.y) + Math.abs(p1.x - p2.x);
+          const dVh = Math.abs(p1.x - p0.x) + Math.abs(p1.y - p2.y);
+          const corner = dHv <= dVh ? { x: p2.x, y: p0.y } : { x: p0.x, y: p2.y };
+          if (
+            this.distToSegment({ x, y }, p0, corner) <= 18 ||
+            this.distToSegment({ x, y }, corner, p2) <= 18
+          ) {
+            return i;
+          }
+        }
         for (let step = 0; step <= 10; step++) {
           const t = step / 10;
           const cx = (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * p1.x + t * t * p2.x;
@@ -1492,9 +1840,22 @@ export class AnnotationEditor {
 
   private annotationDragState(index: number) {
     const state = JSON.parse(JSON.stringify(this.scene.annotations[index]));
+    const box = this.bounds(index);
+    state._initialBounds = box;
     if (state.type === 'label' && !state.at) {
-      const box = this.bounds(index);
       state.at = [box.x, box.y];
+    }
+    if (state.type === 'magnifier') {
+      const visibleIndices = this.scene.annotations.map((_, i) => i)
+        .filter(i => !this.scene.hidden_annotations?.includes(i));
+      const renderedIdx = visibleIndices.indexOf(index);
+      const lensEl = renderedIdx >= 0
+        ? this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens="${renderedIdx}"]`)
+        : this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens]`);
+      const [tx, ty, tw, th] = state.target ?? [0, 0, 48, 48];
+      const lx = state.at ? state.at[0] : (lensEl ? Number(lensEl.dataset.cx) : tx + tw + 90);
+      const ly = state.at ? state.at[1] : (lensEl ? Number(lensEl.dataset.cy) : ty + th / 2);
+      state._initialLensCenter = [lx, ly];
     }
     return state;
   }
@@ -1603,12 +1964,12 @@ export class AnnotationEditor {
       const dx = curX - this.dragStartX;
       const dy = curY - this.dragStartY;
 
-      if (anno.type === 'arrow') {
-        const arrow = anno as ArrowAnnotation;
+      if (anno.type === 'arrow' || anno.type === 'dimension') {
+        const line = anno as any;
         if (this.activeHandle.type === 'start') {
-          arrow.start = [Math.round(snap.snapped ? curX : (initial.start?.[0] ?? 0) + dx), Math.round(snap.snapped ? curY : (initial.start?.[1] ?? 0) + dy)];
+          line.start = [Math.round(snap.snapped ? curX : (initial.start?.[0] ?? 0) + dx), Math.round(snap.snapped ? curY : (initial.start?.[1] ?? 0) + dy)];
         } else if (this.activeHandle.type === 'end') {
-          arrow.end = [Math.round(snap.snapped ? curX : (initial.end?.[0] ?? 100) + dx), Math.round(snap.snapped ? curY : (initial.end?.[1] ?? 100) + dy)];
+          line.end = [Math.round(snap.snapped ? curX : (initial.end?.[0] ?? 100) + dx), Math.round(snap.snapped ? curY : (initial.end?.[1] ?? 100) + dy)];
         }
       } else if (anno.type === 'bezier-arrow') {
         const b = anno as BezierArrowAnnotation;
@@ -1619,6 +1980,31 @@ export class AnnotationEditor {
         } else if (this.activeHandle.type === 'control') {
           b.control = [Math.round(initial.control[0] + dx), Math.round(initial.control[1] + dy)];
         }
+      } else if (anno.type === 'magnifier' && this.activeHandle.type === 'lens') {
+        (anno as any).at = [Math.round(coords.x), Math.round(coords.y)];
+      } else if (anno.type === 'magnifier' && this.activeHandle.type === 'lens-radius') {
+        const [lx, ly] = initial._initialLensCenter ?? (anno.at ?? [anno.target[0] + anno.target[2] + 90, anno.target[1] + anno.target[3] / 2]);
+        const newRadius = Math.round(Math.max(24, Math.min(240, Math.hypot(coords.x - lx, coords.y - ly))));
+        (anno as any).radius = newRadius;
+      } else if (this.activeHandle.type === 'scale' && (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status')) {
+        const b = initial._initialBounds ?? { x: this.dragStartX - 32, y: this.dragStartY - 32, width: 32, height: 32 };
+        const origW = Math.max(16, b.width);
+        const origH = Math.max(16, b.height);
+        const origDiag = Math.hypot(origW, origH);
+        const curDiag = Math.hypot(Math.max(8, coords.x - b.x), Math.max(8, coords.y - b.y));
+        const ratio = Math.max(0.25, Math.min(6.0, curDiag / origDiag));
+        if (anno.type === 'action-icon') {
+          const baseSize = Number(initial.size ?? 36);
+          (anno as any).size = Math.round(Math.max(16, Math.min(128, baseSize * ratio)));
+        } else if (anno.type === 'status') {
+          const baseSize = Number(initial.size ?? 32);
+          (anno as any).size = Math.round(Math.max(16, Math.min(128, baseSize * ratio)));
+        } else {
+          const baseFont = Number(initial.font_size ?? (anno.type === 'text' ? 20 : 14));
+          (anno as any).font_size = Math.round(Math.max(10, Math.min(120, baseFont * ratio)));
+        }
+      } else if (anno.type === 'action-icon' && this.activeHandle.type === 'end') {
+        (anno as any).end = [Math.round(coords.x), Math.round(coords.y)];
       } else if ('target' in anno) {
         const target = (anno as any).target;
         const initTarget = initial.target;
@@ -1632,6 +2018,29 @@ export class AnnotationEditor {
             target[2] = moved.rect[2]; target[3] = moved.rect[3];
           }
           this.renderAllSnapTargets(moved.rect ? { x: target[0], y: target[1], snapped: true, element: moved.element } : undefined);
+        } else if (this.activeHandle.type === 'nw') {
+          const right = initTarget[0] + initTarget[2];
+          const bottom = initTarget[1] + initTarget[3];
+          const newX = Math.min(right - 20, Math.max(0, Math.round(snap.snapped ? curX : initTarget[0] + dx)));
+          const newY = Math.min(bottom - 20, Math.max(0, Math.round(snap.snapped ? curY : initTarget[1] + dy)));
+          target[0] = newX;
+          target[1] = newY;
+          target[2] = Math.max(20, right - newX);
+          target[3] = Math.max(20, bottom - newY);
+        } else if (this.activeHandle.type === 'ne') {
+          const bottom = initTarget[1] + initTarget[3];
+          const newY = Math.min(bottom - 20, Math.max(0, Math.round(snap.snapped ? curY : initTarget[1] + dy)));
+          const newW = snap.snapped ? Math.max(20, Math.round(curX - initTarget[0])) : Math.max(20, Math.round(initTarget[2] + dx));
+          target[1] = newY;
+          target[2] = newW;
+          target[3] = Math.max(20, bottom - newY);
+        } else if (this.activeHandle.type === 'sw') {
+          const right = initTarget[0] + initTarget[2];
+          const newX = Math.min(right - 20, Math.max(0, Math.round(snap.snapped ? curX : initTarget[0] + dx)));
+          const newH = snap.snapped ? Math.max(20, Math.round(curY - initTarget[1])) : Math.max(20, Math.round(initTarget[3] + dy));
+          target[0] = newX;
+          target[2] = Math.max(20, right - newX);
+          target[3] = newH;
         } else if (this.activeHandle.type === 'se') {
           let rectSnapped = false;
           if (!e.altKey && this.isSnapEnabled) {
@@ -1664,12 +2073,12 @@ export class AnnotationEditor {
       const dx = coords.x - this.dragStartX;
       const dy = coords.y - this.dragStartY;
 
-      if (anno.type === 'arrow') {
+      if (anno.type === 'arrow' || anno.type === 'dimension') {
         this.renderAllSnapTargets();
-        const arrow = anno as ArrowAnnotation;
+        const line = anno as any;
         if (initial.start && initial.end) {
-          arrow.start = [Math.round(initial.start[0] + dx), Math.round(initial.start[1] + dy)];
-          arrow.end = [Math.round(initial.end[0] + dx), Math.round(initial.end[1] + dy)];
+          line.start = [Math.round(initial.start[0] + dx), Math.round(initial.start[1] + dy)];
+          line.end = [Math.round(initial.end[0] + dx), Math.round(initial.end[1] + dy)];
         }
       } else if (anno.type === 'bezier-arrow') {
         this.renderAllSnapTargets();
@@ -1677,9 +2086,12 @@ export class AnnotationEditor {
         b.start = [Math.round(initial.start[0] + dx), Math.round(initial.start[1] + dy)];
         b.control = [Math.round(initial.control[0] + dx), Math.round(initial.control[1] + dy)];
         b.end = [Math.round(initial.end[0] + dx), Math.round(initial.end[1] + dy)];
-      } else if (anno.type === 'label') {
-        const origin = initial.at;
-        anno.at = [Math.round(origin[0] + dx), Math.round(origin[1] + dy)];
+      } else if (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status') {
+        const origin = initial.at ?? [0, 0];
+        (anno as any).at = [Math.round(origin[0] + dx), Math.round(origin[1] + dy)];
+        if (anno.type === 'action-icon' && Array.isArray(initial.end)) {
+          (anno as any).end = [Math.round(initial.end[0] + dx), Math.round(initial.end[1] + dy)];
+        }
         this.renderAllSnapTargets();
       } else if ('target' in anno && Array.isArray((anno as any).target)) {
         const target = (anno as any).target;
@@ -1727,11 +2139,11 @@ export class AnnotationEditor {
       const width = endX - this.createStartX;
       const height = endY - this.createStartY;
 
-      if (anno.type === 'arrow') {
+      if (anno.type === 'arrow' || anno.type === 'dimension') {
         this.renderAllSnapTargets(snap);
-        const arrow = anno as ArrowAnnotation;
-        arrow.start = [Math.round(this.createStartX), Math.round(this.createStartY)];
-        arrow.end = [Math.round(endX), Math.round(endY)];
+        const line = anno as any;
+        line.start = [Math.round(this.createStartX), Math.round(this.createStartY)];
+        line.end = [Math.round(endX), Math.round(endY)];
       } else if (anno.type === 'bezier-arrow') {
         this.renderAllSnapTargets(snap);
         const b = anno as BezierArrowAnnotation;
@@ -1741,8 +2153,15 @@ export class AnnotationEditor {
           Math.round((this.createStartX + endX) / 2),
           Math.round((this.createStartY + endY) / 2 - 50),
         ];
-      } else if (anno.type === 'label') {
-        anno.at = [Math.round(endX), Math.round(endY)];
+      } else if (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'status') {
+        (anno as any).at = [Math.round(endX), Math.round(endY)];
+      } else if (anno.type === 'action-icon') {
+        if ((anno as any).action === 'drag') {
+          (anno as any).at = [Math.round(this.createStartX), Math.round(this.createStartY)];
+          (anno as any).end = [Math.round(endX), Math.round(endY)];
+        } else {
+          (anno as any).at = [Math.round(endX), Math.round(endY)];
+        }
       } else if ('target' in anno) {
         let rectSnapped = false;
         if (!e.altKey && this.isSnapEnabled) {
@@ -1863,6 +2282,14 @@ export class AnnotationEditor {
   }
 
   private createDefaultAnnotation(type: string, x: number, y: number): Annotation {
+    const base = this.createBaseDefaultAnnotation(type, x, y);
+    if (isDrawableTool(type)) {
+      return applyToolDefaults(base, this.toolDefaults[type]);
+    }
+    return base;
+  }
+
+  private createBaseDefaultAnnotation(type: string, x: number, y: number): Annotation {
     const defaultTarget: [number, number, number, number] = [Math.round(x - 50), Math.round(y - 25), 100, 50];
     const nextStep = () => this.scene.annotations.reduce((maximum, annotation) => {
       if (annotation.type !== 'badge' && annotation.type !== 'step-arrow') return maximum;
@@ -1920,6 +2347,65 @@ export class AnnotationEditor {
           at: [Math.round(x), Math.round(y)],
           text: t('ラベル'),
           style: 'primary',
+        };
+      case 'text':
+        return {
+          type: 'text',
+          at: [Math.round(x), Math.round(y)],
+          text: t('テキスト'),
+          style: 'danger',
+        };
+      case 'step-callout':
+        return {
+          type: 'step-callout',
+          target: defaultTarget,
+          target_box: true,
+          step: nextStep(),
+          text: t('ここをクリック'),
+          style: 'step',
+          position: 'auto',
+        };
+      case 'magnifier':
+        return {
+          type: 'magnifier',
+          target: [Math.round(x - 24), Math.round(y - 24), 48, 48],
+          zoom: 2.2,
+          radius: 60,
+          shape: 'circle',
+          style: 'primary',
+        };
+      case 'keycap':
+        return {
+          type: 'keycap',
+          at: [Math.round(x), Math.round(y)],
+          keys: ['Ctrl', 'S'],
+          skin: 'classic',
+          style: 'primary',
+        };
+      case 'action-icon':
+        return {
+          type: 'action-icon',
+          at: [Math.round(x), Math.round(y)],
+          action: 'left-click',
+          size: 36,
+          style: 'danger',
+        };
+      case 'status':
+        return {
+          type: 'status',
+          at: [Math.round(x), Math.round(y)],
+          kind: 'ok',
+          skin: 'badge',
+          size: 32,
+          style: 'primary',
+        };
+      case 'dimension':
+        return {
+          type: 'dimension',
+          start: [Math.round(x), Math.round(y)],
+          end: [Math.round(x + 120), Math.round(y)],
+          skin: 'classic',
+          style: 'info',
         };
       case 'badge':
         return {
@@ -2026,6 +2512,7 @@ export class AnnotationEditor {
       if (previewRevision === this.hoverPreviewRevision) {
         this.svgLayerEl.innerHTML = svg;
         this.renderMosaicPreview(cleanScene);
+        this.renderMagnifierPreview(cleanScene);
       }
     } catch (e) {
       console.warn('SVG render warning:', e);
@@ -2061,16 +2548,19 @@ export class AnnotationEditor {
     const blocks: string[] = [];
     for (const mark of marks) {
       if (mark.type !== 'mosaic') continue;
+      const skin = mark.skin ?? 'pixel';
+      if (skin === 'solid' || skin === 'hatched' || skin === 'dots') continue;
       const [x, y, width, height] = mark.target;
       const left = Math.max(0, Math.min(canvas.width, Math.floor(x)));
       const top = Math.max(0, Math.min(canvas.height, Math.floor(y)));
       const right = Math.max(0, Math.min(canvas.width, Math.ceil(x + width)));
       const bottom = Math.max(0, Math.min(canvas.height, Math.ceil(y + height)));
       const blockSize = Math.max(2, Math.min(64, Math.round(mark.block_size ?? 12)));
-      for (let by = top; by < bottom; by += blockSize) {
-        for (let bx = left; bx < right; bx += blockSize) {
-          const bw = Math.min(blockSize, right - bx);
-          const bh = Math.min(blockSize, bottom - by);
+      const step = skin === 'blur' || skin === 'frosted' ? Math.max(4, Math.round(blockSize * 0.65)) : blockSize;
+      for (let by = top; by < bottom; by += step) {
+        for (let bx = left; bx < right; bx += step) {
+          const bw = Math.min(step, right - bx);
+          const bh = Math.min(step, bottom - by);
           const sums = [0, 0, 0, 0];
           for (let py = by; py < by + bh; py++) {
             for (let px = bx; px < bx + bw; px++) {
@@ -2084,6 +2574,66 @@ export class AnnotationEditor {
       }
     }
     svg.insertAdjacentHTML('afterbegin', `<g shape-rendering="crispEdges">${blocks.join('')}</g>`);
+  }
+
+  private renderMagnifierPreview(scene: Scene): void {
+    const svg = this.svgLayerEl.querySelector('svg');
+    if (!svg || !this.bgImgEl.complete || !this.bgImgEl.naturalWidth) return;
+    const lenses = svg.querySelectorAll<SVGElement>('[data-magnifier-lens]');
+    if (!lenses.length) return;
+    const visibleAnnotations = scene.annotations.filter((_, idx) => !scene.hidden_annotations?.includes(idx));
+    for (const lens of lenses) {
+      const renderedIdx = Number(lens.dataset.magnifierLens);
+      const mark = visibleAnnotations[renderedIdx];
+      if (!mark || mark.type !== 'magnifier') continue;
+      const cx = Number(lens.dataset.cx);
+      const cy = Number(lens.dataset.cy);
+      const r = Number(lens.dataset.r);
+      const zoom = Number(lens.dataset.zoom) || 2.2;
+      const shape = lens.dataset.shape || 'circle';
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) continue;
+
+      const [tx, ty, tw, th] = mark.target;
+      const tcx = tx + tw * 0.5;
+      const tcy = ty + th * 0.5;
+      const size = Math.ceil(r * 2);
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      const scaleX = this.bgImgEl.naturalWidth / scene.canvas.width;
+      const scaleY = this.bgImgEl.naturalHeight / scene.canvas.height;
+      const srcW = (size / zoom) * scaleX;
+      const srcH = (size / zoom) * scaleY;
+      const srcX = tcx * scaleX - srcW * 0.5;
+      const srcY = tcy * scaleY - srcH * 0.5;
+
+      ctx.save();
+      ctx.beginPath();
+      if (shape === 'rounded-rect') {
+        const cr = Math.max(8, Math.min(20, r * 0.28));
+        ctx.roundRect(0, 0, size, size, cr);
+      } else {
+        ctx.arc(r, r, r, 0, Math.PI * 2);
+      }
+      ctx.clip();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(this.bgImgEl, srcX, srcY, srcW, srcH, 0, 0, size, size);
+      ctx.restore();
+
+      const dataUrl = canvas.toDataURL('image/png');
+      const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+      img.setAttribute('x', String(cx - r));
+      img.setAttribute('y', String(cy - r));
+      img.setAttribute('width', String(size));
+      img.setAttribute('height', String(size));
+      img.setAttribute('href', dataUrl);
+      img.setAttribute('pointer-events', 'none');
+      lens.parentElement?.insertBefore(img, lens);
+    }
   }
 
   private updateHandles() {
@@ -2104,10 +2654,44 @@ export class AnnotationEditor {
     this.handlesLayerEl.appendChild(bgRect);
 
     // 2. Generous hit-test proxies for all annotations so clicking on any arrow or shape re-selects it!
+    const visibleIndicesForArrows = this.scene.annotations.map((_, idx) => idx)
+      .filter((idx) => !this.scene.hidden_annotations?.includes(idx));
+    const renderedArrowHitIndices = new Set<number>();
+    for (const group of this.svgLayerEl.querySelectorAll<SVGGElement>('[data-arrow-index]')) {
+      const renderedIndex = Number(group.dataset.arrowIndex);
+      const index = visibleIndicesForArrows[renderedIndex];
+      if (index === undefined) continue;
+      const shapes = group.querySelectorAll<SVGElement>('path, line, polyline, polygon');
+      if (!shapes.length) continue;
+      renderedArrowHitIndices.add(index);
+      for (const shape of shapes) {
+        if (shape.classList.contains('skin-arrow-halo') || shape.classList.contains('classic-arrow-halo') || shape.classList.contains('classic-arrow-head-halo')) {
+          continue;
+        }
+        const clone = shape.cloneNode(false) as SVGElement;
+        const origFill = shape.getAttribute('fill');
+        const isFilled = Boolean(origFill && origFill !== 'none');
+        clone.removeAttribute('class');
+        clone.removeAttribute('filter');
+        clone.removeAttribute('stroke-dasharray');
+        clone.setAttribute('fill', isFilled ? 'transparent' : 'none');
+        clone.setAttribute('stroke', 'transparent');
+        clone.setAttribute('stroke-width', '24');
+        clone.setAttribute('stroke-linecap', 'round');
+        clone.setAttribute('stroke-linejoin', 'round');
+        clone.setAttribute('pointer-events', isFilled ? 'all' : 'stroke');
+        clone.style.cursor = 'pointer';
+        clone.dataset.handleType = 'select-anno';
+        clone.dataset.annotationIndex = String(index);
+        this.handlesLayerEl.appendChild(clone);
+      }
+    }
+
     for (let i = 0; i < this.scene.annotations.length; i++) {
       if (this.scene.hidden_annotations?.includes(i)) continue;
       const anno = this.scene.annotations[i];
       if (anno.type === 'arrow') {
+        if (renderedArrowHitIndices.has(i)) continue;
         const arrow = anno as ArrowAnnotation;
         const start = arrow.start ?? [100, 100];
         const end = arrow.end ?? [200, 200];
@@ -2143,6 +2727,7 @@ export class AnnotationEditor {
           this.handlesLayerEl.appendChild(headHit);
         }
       } else if (anno.type === 'bezier-arrow') {
+        if (renderedArrowHitIndices.has(i)) continue;
         const b = anno as BezierArrowAnnotation;
         const hitPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         hitPath.setAttribute('d', `M ${b.start[0]} ${b.start[1]} Q ${b.control[0]} ${b.control[1]} ${b.end[0]} ${b.end[1]}`);
@@ -2213,29 +2798,28 @@ export class AnnotationEditor {
     // badge away from its target rectangle to avoid other annotations.
     const visibleIndices = this.scene.annotations.map((_, index) => index)
       .filter(index => !this.scene.hidden_annotations?.includes(index));
-    for (const badge of this.svgLayerEl.querySelectorAll<SVGElement>('circle[data-badge-index], rect[data-label-index], rect[data-callout-index]')) {
-      const isLabel = badge.dataset.labelIndex !== undefined || badge.dataset.calloutIndex !== undefined;
-      const index = visibleIndices[Number(isLabel ? (badge.dataset.labelIndex ?? badge.dataset.calloutIndex) : badge.dataset.badgeIndex)];
+    for (const badge of this.svgLayerEl.querySelectorAll<SVGGraphicsElement>('[data-badge-index], [data-label-index], [data-callout-index], [data-text-index], [data-keycap-index], [data-action-icon-index], [data-status-index], [data-dimension-index], [data-magnifier-lens]')) {
+      const isBox = badge.dataset.labelIndex !== undefined || badge.dataset.calloutIndex !== undefined || badge.dataset.textIndex !== undefined || badge.dataset.keycapIndex !== undefined || badge.dataset.actionIconIndex !== undefined || badge.dataset.statusIndex !== undefined || badge.dataset.dimensionIndex !== undefined || badge.dataset.magnifierLens !== undefined;
+      const index = visibleIndices[Number(badge.dataset.labelIndex ?? badge.dataset.textIndex ?? badge.dataset.keycapIndex ?? badge.dataset.actionIconIndex ?? badge.dataset.statusIndex ?? badge.dataset.dimensionIndex ?? badge.dataset.magnifierLens ?? badge.dataset.calloutIndex ?? badge.dataset.badgeIndex)];
       if (index === undefined) continue;
       const annotation = this.scene.annotations[index];
-      if (annotation.type !== 'badge' && annotation.type !== 'step-arrow' && annotation.type !== 'label' && annotation.type !== 'callout') continue;
-      const hit = document.createElementNS('http://www.w3.org/2000/svg', isLabel ? 'rect' : 'circle');
-      if (isLabel) {
-        for (const attribute of ['x', 'y', 'width', 'height', 'rx', 'ry']) hit.setAttribute(attribute, badge.getAttribute(attribute)!);
-      } else {
-        hit.setAttribute('cx', badge.getAttribute('cx')!);
-        hit.setAttribute('cy', badge.getAttribute('cy')!);
-        hit.setAttribute('r', String(Number(badge.getAttribute('r')) + 3));
-      }
+      if (!['badge', 'step-arrow', 'label', 'callout', 'step-callout', 'text', 'keycap', 'action-icon', 'status', 'dimension', 'magnifier'].includes(annotation.type)) continue;
+      const box = badge.getBBox();
+      const hit = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      const pad = isBox ? 0 : 3;
+      hit.setAttribute('x', String(box.x - pad));
+      hit.setAttribute('y', String(box.y - pad));
+      hit.setAttribute('width', String(Math.max(16, box.width + pad * 2)));
+      hit.setAttribute('height', String(Math.max(16, box.height + pad * 2)));
       hit.setAttribute('fill', 'transparent');
       hit.style.cursor = 'move';
-      hit.dataset.handleType = 'select-anno';
+      hit.dataset.handleType = badge.dataset.magnifierLens !== undefined ? 'lens' : 'select-anno';
       hit.dataset.annotationIndex = String(index);
-      if (annotation.type === 'label') hit.dataset.labelProxyIndex = String(index);
+      if (annotation.type === 'label' || annotation.type === 'text' || annotation.type === 'keycap' || annotation.type === 'action-icon' || annotation.type === 'status') hit.dataset.labelProxyIndex = String(index);
       if (annotation.type === 'step-arrow' || (annotation.type === 'badge' && annotation.arrow)) {
         const [x, y, width, height] = annotation.target;
-        const dx = Number(badge.getAttribute('cx')) - (x + width / 2);
-        const dy = Number(badge.getAttribute('cy')) - (y + height / 2);
+        const dx = (box.x + box.width / 2) - (x + width / 2);
+        const dy = (box.y + box.height / 2) - (y + height / 2);
         const position = annotation.position;
         hit.dataset.stepPosition = position && ['top', 'right', 'bottom', 'left'].includes(position)
           ? position : Math.abs(dx) / Math.max(1, width) > Math.abs(dy) / Math.max(1, height)
@@ -2262,10 +2846,10 @@ export class AnnotationEditor {
     const idx = this.selectedIndex;
     const anno = this.scene.annotations[idx];
 
-    if (anno.type === 'arrow') {
-      const arrow = anno as ArrowAnnotation;
-      const start = arrow.start ?? [100, 100];
-      const end = arrow.end ?? [200, 200];
+    if (anno.type === 'arrow' || anno.type === 'dimension') {
+      const line = anno as any;
+      const start = line.start ?? (line.target ? [line.target[0], line.target[1]] : [100, 100]);
+      const end = line.end ?? (line.target ? [line.target[0] + line.target[2], line.target[1]] : [200, 200]);
 
       // Dashed line selection indicator
       const selLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
@@ -2281,7 +2865,7 @@ export class AnnotationEditor {
       selLine.dataset.annotationIndex = String(idx);
       this.handlesLayerEl.appendChild(selLine);
 
-      // Show draggable start (green) and end (red) handle circles on the arrow
+      // Show draggable start (green) and end (red) handle circles
       this.addSvgHandle(start[0], start[1], 'start', idx, 'handle-point start');
       this.addSvgHandle(end[0], end[1], 'end', idx, 'handle-point end');
     } else if (anno.type === 'bezier-arrow') {
@@ -2292,9 +2876,15 @@ export class AnnotationEditor {
       this.addSvgHandle(b.start[0], b.start[1], 'start', idx, 'handle-point start');
       this.addSvgHandle(b.control[0], b.control[1], 'control', idx, 'handle-point control');
       this.addSvgHandle(b.end[0], b.end[1], 'end', idx, 'handle-point end');
-    } else if (anno.type === 'label') {
+    } else if (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status') {
       const box = this.bounds(idx);
       this.selectionBox(box.x, box.y, box.width, box.height, idx);
+      this.addSvgHandle(box.x + box.width, box.y + box.height, 'scale', idx, 'handle-point');
+      if (anno.type === 'action-icon' && anno.action === 'drag') {
+        const start = anno.at ?? [box.x + box.width / 2, box.y + box.height / 2];
+        const end = anno.end ?? [start[0] + (anno.size ?? 36) * 2.2, start[1]];
+        this.addSvgHandle(end[0], end[1], 'end', idx, 'handle-point end');
+      }
     } else if ('target' in anno) {
       const [x, y, w, h] = (anno as any).target;
 
@@ -2310,8 +2900,22 @@ export class AnnotationEditor {
       rect.dataset.annotationIndex = idx.toString();
       this.handlesLayerEl.appendChild(rect);
 
+      this.addSvgHandle(x, y, 'nw', idx, 'handle-point');
+      this.addSvgHandle(x + w, y, 'ne', idx, 'handle-point');
+      this.addSvgHandle(x, y + h, 'sw', idx, 'handle-point');
       this.addSvgHandle(x + w, y + h, 'se', idx, 'handle-point');
       this.addSvgMoveHandle(x + w / 2, y + h / 2, idx);
+      if (anno.type === 'magnifier') {
+        const renderedIdx = visibleIndices.indexOf(idx);
+        const lensEl = renderedIdx >= 0
+          ? this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens="${renderedIdx}"]`)
+          : this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens]`);
+        const lx = anno.at ? anno.at[0] : (lensEl ? Number(lensEl.dataset.cx) : x + w + 90);
+        const ly = anno.at ? anno.at[1] : (lensEl ? Number(lensEl.dataset.cy) : y + h / 2);
+        const radius = Number(anno.radius ?? 60);
+        this.addSvgHandle(lx, ly, 'lens', idx, 'handle-point control');
+        this.addSvgHandle(lx + radius, ly, 'lens-radius', idx, 'handle-point');
+      }
     }
   }
 
@@ -2321,7 +2925,7 @@ export class AnnotationEditor {
     const set = (element: Element | null, attributes: Record<string, number>) => {
       for (const [key, value] of Object.entries(attributes)) element?.setAttribute(key, String(value));
     };
-    if (annotation.type === 'arrow' || annotation.type === 'bezier-arrow') {
+    if (annotation.type === 'arrow' || annotation.type === 'bezier-arrow' || annotation.type === 'dimension') {
       const points: Record<string, number[] | undefined> = {
         start: annotation.start, end: annotation.end,
         control: annotation.type === 'bezier-arrow' ? annotation.control : undefined,
@@ -2335,10 +2939,11 @@ export class AnnotationEditor {
       }
       return;
     }
-    if (annotation.type === 'label') {
+    if (annotation.type === 'label' || annotation.type === 'text' || annotation.type === 'keycap' || annotation.type === 'action-icon' || annotation.type === 'status') {
       const box = this.bounds(index);
       set(this.handlesLayerEl.querySelector(`[data-selection-index="${index}"]`), box);
       set(this.handlesLayerEl.querySelector(`[data-label-proxy-index="${index}"]`), box);
+      set(this.handlesLayerEl.querySelector(`circle[data-handle-type="scale"][data-annotation-index="${index}"]`), { cx: box.x + box.width, cy: box.y + box.height });
       return;
     }
     if (!('target' in annotation) || !annotation.target) return;
@@ -2347,12 +2952,21 @@ export class AnnotationEditor {
     if (box) {
       for (const [key, value] of Object.entries({ x, y, width, height })) box.setAttribute(key, String(value));
     }
-    const resize = this.handlesLayerEl.querySelector<SVGCircleElement>(`circle[data-handle-type="se"][data-annotation-index="${index}"]`);
-    resize?.setAttribute('cx', String(x + width));
-    resize?.setAttribute('cy', String(y + height));
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="nw"][data-annotation-index="${index}"]`), { cx: x, cy: y });
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="ne"][data-annotation-index="${index}"]`), { cx: x + width, cy: y });
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="sw"][data-annotation-index="${index}"]`), { cx: x, cy: y + height });
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="se"][data-annotation-index="${index}"]`), { cx: x + width, cy: y + height });
     const move = this.handlesLayerEl.querySelector<SVGGElement>(`g[data-move-handle-index="${index}"]`);
     if (move) {
       move.setAttribute('transform', `translate(${x + width / 2 - Number(move.dataset.centerX)} ${y + height / 2 - Number(move.dataset.centerY)})`);
+    }
+    if (annotation.type === 'magnifier') {
+      const lensEl = this.handlesLayerEl.querySelector<SVGCircleElement>(`circle[data-handle-type="lens"][data-annotation-index="${index}"]`);
+      const lx = annotation.at ? annotation.at[0] : (lensEl ? Number(lensEl.getAttribute('cx')) : x + width + 90);
+      const ly = annotation.at ? annotation.at[1] : (lensEl ? Number(lensEl.getAttribute('cy')) : y + height / 2);
+      const radius = Number(annotation.radius ?? 60);
+      set(lensEl, { cx: lx, cy: ly });
+      set(this.handlesLayerEl.querySelector(`circle[data-handle-type="lens-radius"][data-annotation-index="${index}"]`), { cx: lx + radius, cy: ly });
     }
   }
 
@@ -2385,7 +2999,16 @@ export class AnnotationEditor {
     circle.setAttribute('cy', cy.toString());
     circle.setAttribute('r', '6');
     circle.setAttribute('class', className);
-    circle.style.cursor = type === 'se' ? 'nwse-resize' : type === 'move' ? 'move' : 'crosshair';
+    circle.style.cursor =
+      type === 'se' || type === 'nw' || type === 'scale'
+        ? 'nwse-resize'
+        : type === 'ne' || type === 'sw'
+          ? 'nesw-resize'
+          : type === 'lens-radius'
+            ? 'ew-resize'
+            : type === 'move' || type === 'lens'
+              ? 'move'
+              : 'crosshair';
     circle.dataset.handleType = type;
     circle.dataset.annotationIndex = index.toString();
     this.handlesLayerEl.appendChild(circle);
@@ -2475,10 +3098,16 @@ export class AnnotationEditor {
     if (['callout','pin','badge','step-arrow','bezier-arrow'].includes(types[0])) fields.push(['position',t('配置'),['auto','top','bottom','left','right','center']]);
     if (types[0] === 'divider') fields.push(['position',t('配置'),['top','bottom','left','right']]);
     if (['arrow','bezier-arrow','step-arrow','rect','rounded-rect','circle','divider'].includes(types[0])) fields.push(['stroke_width',t('線の太さ'),null]);
-    if (['rect','rounded-rect','circle'].includes(types[0])) fields.push(['line_style',t('線種'),['solid','dashed','dotted']],['fill_style',t('塗りつぶし'),['none','light','solid']]);
-    if (['arrow','bezier-arrow'].includes(types[0])) fields.push(['line_style',t('線種'),['solid','dashed','dotted']],['arrowhead',t('矢印の先端'),['filled','open']],['arrow_skin',t('矢印の形'),['classic','sketch','bold']],['box',t('テキスト背景'),['true','false']],['text_placement',t('テキスト位置'),['middle','end']]);
-    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label'].includes(types[0])) fields.push(['text',t('テキスト'),null],['font_family',t('フォント'),['Arial','Noto Sans','DejaVu Sans','Helvetica','Liberation Sans','sans-serif','serif','monospace']]);
-    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label'].includes(types[0])) fields.push(['font_size',t('文字サイズ'),null]);
+    if (['rect','rounded-rect','circle'].includes(types[0])) fields.push(['skin',t('デザイン'),SHAPE_SKIN_OPTIONS.map((o) => o.id)],['line_style',t('線種'),['solid','dashed','dotted']],['fill_style',t('塗りつぶし'),['none','light','solid']]);
+    if (types[0] === 'callout') fields.push(['skin',t('デザイン'),CALLOUT_SKIN_OPTIONS.map((o) => o.id)],['target_skin',t('対象枠のデザイン'),SHAPE_SKIN_OPTIONS.map((o) => o.id)]);
+    if (types[0] === 'label') fields.push(['skin',t('デザイン'),LABEL_SKIN_OPTIONS.map((o) => o.id)]);
+    if (types[0] === 'text') fields.push(['skin',t('デザイン'),TEXT_SKIN_OPTIONS.map((o) => o.id)],['align',t('文字揃え'),TEXT_ALIGN_OPTIONS.map((o) => o.id)]);
+    if (types[0] === 'badge') fields.push(['skin',t('デザイン'),BADGE_SKIN_OPTIONS.map((o) => o.id)],['target_skin',t('対象枠のデザイン'),SHAPE_SKIN_OPTIONS.map((o) => o.id)]);
+    if (types[0] === 'mosaic') fields.push(['skin',t('デザイン'),MOSAIC_SKIN_OPTIONS.map((o) => o.id)]);
+    if (types[0] === 'spotlight') fields.push(['skin',t('デザイン'),SPOTLIGHT_SKIN_OPTIONS.map((o) => o.id)]);
+    if (['arrow','bezier-arrow'].includes(types[0])) fields.push(['line_style',t('線種'),['solid','dashed','dotted']],['arrowhead',t('矢印の先端'),['filled','open']],['arrow_skin',t('矢印の形'),[...ARROW_SKIN_IDS]],['box',t('テキスト背景'),['true','false']],['text_placement',t('テキスト位置'),['middle','end']]);
+    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label','text'].includes(types[0])) fields.push(['text',t('テキスト'),null],['font_family',t('フォント'),['Arial','Noto Sans','DejaVu Sans','Helvetica','Liberation Sans','sans-serif','serif','monospace']]);
+    if (['arrow','bezier-arrow','callout','pin','badge','step-arrow','label','text'].includes(types[0])) fields.push(['font_size',t('文字サイズ'),null]);
     for (const [key,title,options] of fields) {
       const label=document.createElement('label'); label.textContent=title;
       const input=document.createElement(options ? 'select' : 'input'); input.className='form-control';
@@ -2518,10 +3147,602 @@ export class AnnotationEditor {
     }
   }
 
+  private skinOptionsForType(type: string): readonly SkinOption[] | null {
+    switch (type) {
+      case 'rect':
+      case 'rounded-rect':
+      case 'circle':
+        return SHAPE_SKIN_OPTIONS;
+      case 'callout':
+      case 'step-callout':
+        return CALLOUT_SKIN_OPTIONS;
+      case 'label':
+        return LABEL_SKIN_OPTIONS;
+      case 'text':
+        return TEXT_SKIN_OPTIONS;
+      case 'badge':
+        return BADGE_SKIN_OPTIONS;
+      case 'keycap':
+        return KEYCAP_SKIN_OPTIONS;
+      case 'dimension':
+        return DIMENSION_SKIN_OPTIONS;
+      case 'mosaic':
+        return MOSAIC_SKIN_OPTIONS;
+      case 'spotlight':
+        return SPOTLIGHT_SKIN_OPTIONS;
+      default:
+        return null;
+    }
+  }
+
+  private previewKindForType(type: string): MarkSkinPreviewKind | null {
+    switch (type) {
+      case 'rect':
+      case 'rounded-rect':
+        return 'rect';
+      case 'circle':
+        return 'circle';
+      case 'callout':
+      case 'step-callout':
+        return 'callout';
+      case 'label':
+        return 'label';
+      case 'text':
+        return 'text';
+      case 'badge':
+        return 'badge';
+      case 'keycap':
+        return 'keycap';
+      case 'dimension':
+        return 'dimension';
+      case 'mosaic':
+        return 'mosaic';
+      case 'spotlight':
+        return 'spotlight';
+      default:
+        return null;
+    }
+  }
+
+  private skinChipGridHtml(
+    kind: MarkSkinPreviewKind,
+    options: readonly SkinOption[],
+    activeSkin: string,
+    dataAttr: string,
+    ariaLabel: string,
+    suffix: string,
+    color?: string
+  ): string {
+    const colorStyle = color ? ` style="color:${color}"` : '';
+    return `<div class="arrow-skin-options" role="group" aria-label="${ariaLabel}">${options.map((opt) => {
+      const active = activeSkin === opt.id;
+      const label = t(opt.label);
+      return `<button type="button" class="arrow-skin-option ${active ? 'active' : ''}" ${dataAttr}="${opt.id}" aria-pressed="${active}" title="${label}"${colorStyle}>${renderMarkSkinPreviewSvg(kind, opt.id, suffix)}<span>${label}</span></button>`;
+    }).join('')}</div>`;
+  }
+
+  private arrowSkinGridHtml(activeSkin: ArrowSkin, suffix: string): string {
+    return `<div class="arrow-skin-options" role="group" aria-label="${t('矢印の形')}">${ARROW_SKIN_OPTIONS.map((opt) => {
+      const active = activeSkin === opt.id;
+      const label = t(opt.label);
+      return `<button type="button" class="arrow-skin-option ${active ? 'active' : ''}" data-arrow-skin="${opt.id}" aria-pressed="${active}" title="${label}">${renderArrowSkinPreviewSvg(opt.id, suffix)}<span>${label}</span></button>`;
+    }).join('')}</div>`;
+  }
+
+  private persistToolDefaults(): void {
+    saveToolDefaults(this.toolDefaults, typeof localStorage !== 'undefined' ? localStorage : null);
+  }
+
+  private renderToolStyleInspector(tool: DrawableTool): void {
+    const defaults = this.toolDefaults[tool];
+    const toolLabel = t(DRAWABLE_TOOL_LABELS[tool]);
+    const isArrow = tool === 'arrow' || tool === 'bezier-arrow';
+    const isShape = tool === 'rect' || tool === 'circle';
+    const supportsColor = tool !== 'mosaic' && tool !== 'spotlight';
+    const supportsStrokeWidth = isArrow || isShape || tool === 'badge';
+    const activeSkin: ArrowSkin = defaults.arrow_skin ?? 'classic';
+    const supportsLineAndHead = activeSkin === 'classic' || activeSkin === 'double';
+
+    let html = `
+      <div class="tool-defaults-header">
+        <div>
+          <div class="tool-defaults-badge">${t('描画前スタイル')}</div>
+          <div class="tool-defaults-title">${toolLabel}</div>
+          <div class="tool-defaults-hint">${t('この設定で次に描画するマークを作成します')}</div>
+        </div>
+        <button type="button" id="btn-reset-tool-defaults" class="btn btn-sm" title="${t('デフォルトに戻す')}">↺</button>
+      </div>
+    `;
+
+    if (supportsColor) {
+      const themeColors = getThemeColors(this.scene.theme ?? this.activeTheme);
+      html += `
+        <div class="form-group">
+          <label>${t('スタイル (テーマカラー)')}</label>
+          <div class="style-palette">
+            ${(Object.keys(STYLE_LABELS) as SemanticStyle[])
+              .map(
+                (st) => {
+                  const bg = themeColors[st];
+                  const fg = contrastTextForHex(bg);
+                  return `<div class="style-chip ${st} ${defaults.style === st ? 'selected' : ''}" data-tool-style="${st}" style="background-color:${bg};color:${fg};" title="${st}">${STYLE_LABELS[st]}</div>`;
+                }
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (isArrow) {
+      const currentStroke = defaults.stroke_width ?? 4;
+      html += `
+        <div class="form-group">
+          <label>${t('矢印の形')}</label>
+          ${this.arrowSkinGridHtml(activeSkin, 'predraw')}
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-stroke-width">${t('線の太さ (Stroke Width)')}: <span id="tool-stroke-width-val">${currentStroke}px</span></label>
+          <input id="tool-prop-stroke-width" type="range" class="form-control" min="1" max="16" step="0.5" value="${currentStroke}" style="margin-top: 6px;" />
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-arrow-line-style">${t('標準の線')}</label>
+          <select id="tool-prop-arrow-line-style" class="form-control" ${supportsLineAndHead ? '' : 'disabled'}>
+            <option value="solid" ${(defaults.line_style ?? 'solid') === 'solid' ? 'selected' : ''}>${t('実線')}</option>
+            <option value="dashed" ${defaults.line_style === 'dashed' ? 'selected' : ''}>${t('破線')}</option>
+            <option value="dotted" ${defaults.line_style === 'dotted' ? 'selected' : ''}>${t('点線')}</option>
+          </select>
+          <label for="tool-prop-arrowhead">${t('標準の先端')}</label>
+          <select id="tool-prop-arrowhead" class="form-control" ${supportsLineAndHead ? '' : 'disabled'}>
+            <option value="filled" ${(defaults.arrowhead ?? 'filled') === 'filled' ? 'selected' : ''}>${t('塗りつぶし')}</option>
+            <option value="open" ${defaults.arrowhead === 'open' ? 'selected' : ''}>${t('輪郭のみ')}</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="checkbox-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="tool-prop-has-text" ${defaults.has_text ? 'checked' : ''} />
+            <span>${t('テキストラベルを表示する')}</span>
+          </label>
+        </div>
+      `;
+    }
+
+    if (isShape) {
+      const currentStroke = defaults.stroke_width ?? 2.5;
+      const shapeColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml(tool === 'circle' ? 'circle' : 'rect', SHAPE_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', shapeColor)}
+        </div>
+      `;
+      if (tool === 'rect') {
+        const radius = defaults.rx ?? 0;
+        html += `
+          <div class="form-group">
+            <label for="tool-prop-corner-radius">${t('角丸')}: <span id="tool-corner-radius-val">${radius}px</span></label>
+            <input id="tool-prop-corner-radius" type="range" class="form-control" min="0" max="48" step="1" value="${radius}" style="margin-top: 6px;" />
+          </div>
+        `;
+      }
+      html += `
+        <div class="form-group">
+          <label for="tool-prop-shape-line-style">${t('線種')}</label>
+          <select id="tool-prop-shape-line-style" class="form-control">
+            <option value="solid" ${(defaults.line_style ?? 'solid') === 'solid' ? 'selected' : ''}>${t('実線')}</option>
+            <option value="dashed" ${defaults.line_style === 'dashed' ? 'selected' : ''}>${t('破線')}</option>
+            <option value="dotted" ${defaults.line_style === 'dotted' ? 'selected' : ''}>${t('点線')}</option>
+          </select>
+          <label for="tool-prop-shape-fill-style">${t('塗りつぶし')}</label>
+          <select id="tool-prop-shape-fill-style" class="form-control">
+            <option value="none" ${defaults.fill_style === 'none' ? 'selected' : ''}>${t('なし')}</option>
+            <option value="light" ${(defaults.fill_style ?? 'light') === 'light' ? 'selected' : ''}>${t('薄い色')}</option>
+            <option value="solid" ${defaults.fill_style === 'solid' ? 'selected' : ''}>${t('単色')}</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-stroke-width">${t('線の太さ (Stroke Width)')}: <span id="tool-stroke-width-val">${currentStroke}px</span></label>
+          <input id="tool-prop-stroke-width" type="range" class="form-control" min="1" max="16" step="0.5" value="${currentStroke}" style="margin-top: 6px;" />
+        </div>
+      `;
+    }
+
+    if (tool === 'callout') {
+      const calloutColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('callout', CALLOUT_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', calloutColor)}
+        </div>
+        <div class="form-group">
+          <label><input id="tool-prop-target-box" type="checkbox" ${defaults.target_box !== false ? 'checked' : ''} /> ${t('対象の四角い枠を表示')}</label>
+        </div>
+        <div class="form-group" id="tool-callout-target-skin-group" style="display:${defaults.target_box !== false ? 'block' : 'none'};">
+          <label>${t('対象枠のデザイン')}</label>
+          ${this.skinChipGridHtml('rect', SHAPE_SKIN_OPTIONS, defaults.target_skin ?? 'classic', 'data-tool-target-skin', t('対象枠のデザイン'), 'predraw-target', calloutColor)}
+        </div>
+      `;
+    }
+
+    if (tool === 'label') {
+      const labelColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('label', LABEL_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', labelColor)}
+        </div>
+        <div class="form-group">
+          <label><input id="tool-prop-box" type="checkbox" ${defaults.box !== false ? 'checked' : ''} /> ${t('背景ボックスを表示する')}</label>
+        </div>
+      `;
+    }
+
+    if (tool === 'text') {
+      const textColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('text', TEXT_SKIN_OPTIONS, defaults.skin ?? 'plain', 'data-tool-skin', t('デザイン'), 'predraw', textColor)}
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-text-align">${t('文字揃え')}</label>
+          <select id="tool-prop-text-align" class="form-control">
+            ${TEXT_ALIGN_OPTIONS.map((o) => `<option value="${o.id}" ${(defaults.align ?? 'left') === o.id ? 'selected' : ''}>${t(o.label)}</option>`).join('')}
+          </select>
+          <label for="tool-prop-font-size" style="margin-top:6px;">${t('文字サイズ')}: <span id="tool-font-size-val">${defaults.font_size ?? 20}px</span></label>
+          <input id="tool-prop-font-size" type="range" class="form-control" min="10" max="72" step="1" value="${defaults.font_size ?? 20}" style="margin-top: 4px;" />
+        </div>
+      `;
+    }
+
+    if (tool === 'badge') {
+      const currentStroke = defaults.stroke_width ?? 2.5;
+      const badgeColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('badge', BADGE_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', badgeColor)}
+        </div>
+        <div class="form-group">
+          <label><input id="tool-prop-badge-arrow" type="checkbox" ${defaults.arrow ? 'checked' : ''} /> ${t('矢印を表示')}</label>
+          <label><input id="tool-prop-target-box" type="checkbox" ${defaults.target_box ? 'checked' : ''} /> ${t('対象の四角い枠を表示')}</label>
+        </div>
+        <div class="form-group" id="tool-callout-target-skin-group" style="display:${defaults.target_box ? 'block' : 'none'};">
+          <label>${t('対象枠のデザイン')}</label>
+          ${this.skinChipGridHtml('rect', SHAPE_SKIN_OPTIONS, defaults.target_skin ?? 'classic', 'data-tool-target-skin', t('対象枠のデザイン'), 'predraw-target', badgeColor)}
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-stroke-width">${t('線の太さ (Stroke Width)')}: <span id="tool-stroke-width-val">${currentStroke}px</span></label>
+          <input id="tool-prop-stroke-width" type="range" class="form-control" min="1" max="16" step="0.5" value="${currentStroke}" style="margin-top: 6px;" />
+        </div>
+      `;
+    }
+
+    if (tool === 'mosaic') {
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('mosaic', MOSAIC_SKIN_OPTIONS, defaults.skin ?? 'pixel', 'data-tool-skin', t('デザイン'), 'predraw')}
+        </div>
+        <div class="form-group">
+          <label><input id="tool-prop-mosaic-rounded" type="checkbox" ${defaults.rounded ? 'checked' : ''} /> ${t('角丸')}</label>
+        </div>
+      `;
+    }
+
+    if (tool === 'spotlight') {
+      const spotColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('spotlight', SPOTLIGHT_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', spotColor)}
+        </div>
+      `;
+    }
+
+    if (tool === 'step-callout') {
+      const scColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('callout', CALLOUT_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', scColor)}
+        </div>
+        <div class="form-group">
+          <label>${t('バッジのデザイン')}</label>
+          ${this.skinChipGridHtml('badge', BADGE_SKIN_OPTIONS, defaults.badge_skin ?? 'classic', 'data-tool-badge-skin', t('バッジのデザイン'), 'predraw-badge', scColor)}
+        </div>
+        <div class="form-group">
+          <label><input id="tool-prop-target-box" type="checkbox" ${defaults.target_box !== false ? 'checked' : ''} /> ${t('対象の四角い枠を表示')}</label>
+        </div>
+        <div class="form-group" id="tool-callout-target-skin-group" style="display:${defaults.target_box !== false ? 'block' : 'none'};">
+          <label>${t('対象枠のデザイン')}</label>
+          ${this.skinChipGridHtml('rect', SHAPE_SKIN_OPTIONS, defaults.target_skin ?? 'classic', 'data-tool-target-skin', t('対象枠のデザイン'), 'predraw-target', scColor)}
+        </div>
+      `;
+    }
+
+    if (tool === 'magnifier') {
+      const magColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('レンズの形')}</label>
+          ${this.skinChipGridHtml('magnifier', MAGNIFIER_SHAPE_OPTIONS, defaults.shape ?? 'circle', 'data-tool-mag-shape', t('レンズの形'), 'predraw', magColor)}
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-zoom">${t('拡大倍率')}: <span id="tool-zoom-val">${defaults.zoom ?? 2.2}x</span></label>
+          <input id="tool-prop-zoom" type="range" class="form-control" min="1.2" max="5" step="0.2" value="${defaults.zoom ?? 2.2}" />
+          <label for="tool-prop-radius" style="margin-top:6px;">${t('レンズ半径')}: <span id="tool-radius-val">${defaults.radius ?? 60}px</span></label>
+          <input id="tool-prop-radius" type="range" class="form-control" min="24" max="160" step="2" value="${defaults.radius ?? 60}" />
+        </div>
+      `;
+    }
+
+    if (tool === 'keycap') {
+      const keyColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('keycap', KEYCAP_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', keyColor)}
+        </div>
+      `;
+    }
+
+    if (tool === 'action-icon') {
+      const actColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('操作の種類')}</label>
+          ${this.skinChipGridHtml('action-icon', GESTURE_ACTION_OPTIONS, defaults.action ?? 'left-click', 'data-tool-gesture-action', t('操作の種類'), 'predraw', actColor)}
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-icon-size">${t('アイコンサイズ')}: <span id="tool-icon-size-val">${defaults.size ?? 36}px</span></label>
+          <input id="tool-prop-icon-size" type="range" class="form-control" min="20" max="72" step="2" value="${defaults.size ?? 36}" />
+        </div>
+      `;
+    }
+
+    if (tool === 'status') {
+      const stColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('ステータス種別')}</label>
+          ${this.skinChipGridHtml('status-kind', STATUS_KIND_OPTIONS, defaults.kind ?? 'ok', 'data-tool-status-kind', t('ステータス種別'), 'predraw-kind', stColor)}
+        </div>
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('status-skin', STATUS_SKIN_OPTIONS, defaults.skin ?? 'badge', 'data-tool-skin', t('デザイン'), 'predraw-skin', stColor)}
+        </div>
+        <div class="form-group">
+          <label for="tool-prop-icon-size">${t('スタンプサイズ')}: <span id="tool-icon-size-val">${defaults.size ?? 32}px</span></label>
+          <input id="tool-prop-icon-size" type="range" class="form-control" min="20" max="64" step="2" value="${defaults.size ?? 32}" />
+        </div>
+      `;
+    }
+
+    if (tool === 'dimension') {
+      const dimColor = getThemeColors(this.scene.theme ?? this.activeTheme)[defaults.style];
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml('dimension', DIMENSION_SKIN_OPTIONS, defaults.skin ?? 'classic', 'data-tool-skin', t('デザイン'), 'predraw', dimColor)}
+        </div>
+      `;
+    }
+
+    if (supportsColor) {
+      const outlineOn = Boolean(defaults.outline);
+      const outlineColor = defaults.outline_color ?? '#ffffff';
+      const outlineWidth = defaults.outline_width ?? 2;
+      html += `
+        <div class="form-group">
+          <label class="checkbox-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="tool-prop-shadow" ${defaults.shadow !== false ? 'checked' : ''} />
+            <span>${t('影 (ドロップシャドウ)')}</span>
+          </label>
+          <label class="checkbox-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:6px;">
+            <input type="checkbox" id="tool-prop-outline" ${outlineOn ? 'checked' : ''} />
+            <span>${t('縁取り (アウトライン)')}</span>
+          </label>
+          <div id="tool-outline-details" style="display:${outlineOn ? 'flex' : 'none'};gap:8px;align-items:center;margin-top:6px;">
+            <input id="tool-prop-outline-color" type="color" value="${outlineColor}" title="${t('縁取りの色')}" />
+            <input id="tool-prop-outline-width" type="number" class="form-control" min="0.5" max="12" step="0.5" value="${outlineWidth}" style="width:76px;" title="${t('縁取りの太さ')}" />
+          </div>
+        </div>
+      `;
+    }
+
+    this.inspectorEl.innerHTML = html;
+
+    document.getElementById('btn-reset-tool-defaults')?.addEventListener('click', () => {
+      this.toolDefaults[tool] = getDefaultToolStyles(this.activeTheme)[tool];
+      this.persistToolDefaults();
+      this.renderToolStyleInspector(tool);
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-tool-skin]').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.skin = button.dataset.toolSkin;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-tool-target-skin]').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.target_skin = button.dataset.toolTargetSkin;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-tool-badge-skin]').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.badge_skin = button.dataset.toolBadgeSkin;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-tool-mag-shape]').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.shape = button.dataset.toolMagShape as any;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-tool-gesture-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.action = button.dataset.toolGestureAction as any;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-tool-status-kind]').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.kind = button.dataset.toolStatusKind as any;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    const toolZoomEl = document.getElementById('tool-prop-zoom') as HTMLInputElement | null;
+    toolZoomEl?.addEventListener('input', () => {
+      const val = parseFloat(toolZoomEl.value);
+      defaults.zoom = val;
+      const lbl = document.getElementById('tool-zoom-val');
+      if (lbl) lbl.textContent = `${val}x`;
+      this.persistToolDefaults();
+    });
+    const toolRadiusEl = document.getElementById('tool-prop-radius') as HTMLInputElement | null;
+    toolRadiusEl?.addEventListener('input', () => {
+      const val = parseInt(toolRadiusEl.value, 10) || 60;
+      defaults.radius = val;
+      const lbl = document.getElementById('tool-radius-val');
+      if (lbl) lbl.textContent = `${val}px`;
+      this.persistToolDefaults();
+    });
+    const toolIconSizeEl = document.getElementById('tool-prop-icon-size') as HTMLInputElement | null;
+    toolIconSizeEl?.addEventListener('input', () => {
+      const val = parseInt(toolIconSizeEl.value, 10) || 36;
+      defaults.size = val;
+      const lbl = document.getElementById('tool-icon-size-val');
+      if (lbl) lbl.textContent = `${val}px`;
+      this.persistToolDefaults();
+    });
+
+    const toolAlignEl = document.getElementById('tool-prop-text-align') as HTMLSelectElement | null;
+    toolAlignEl?.addEventListener('change', () => {
+      defaults.align = toolAlignEl.value as any;
+      this.persistToolDefaults();
+    });
+    const toolFontSizeEl = document.getElementById('tool-prop-font-size') as HTMLInputElement | null;
+    toolFontSizeEl?.addEventListener('input', () => {
+      const val = parseInt(toolFontSizeEl.value, 10) || 20;
+      defaults.font_size = val;
+      const valLabel = document.getElementById('tool-font-size-val');
+      if (valLabel) valLabel.textContent = `${val}px`;
+      this.persistToolDefaults();
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLElement>('[data-tool-style]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        defaults.style = chip.dataset.toolStyle as SemanticStyle;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('.arrow-skin-option').forEach((button) => {
+      button.addEventListener('click', () => {
+        defaults.arrow_skin = button.dataset.arrowSkin as ArrowSkin;
+        this.persistToolDefaults();
+        this.renderToolStyleInspector(tool);
+      });
+    });
+
+    if (supportsStrokeWidth) {
+      const swEl = document.getElementById('tool-prop-stroke-width') as HTMLInputElement | null;
+      swEl?.addEventListener('input', () => {
+        const val = parseFloat(swEl.value);
+        defaults.stroke_width = val;
+        const valLabel = document.getElementById('tool-stroke-width-val');
+        if (valLabel) valLabel.textContent = `${val}px`;
+        this.persistToolDefaults();
+      });
+    }
+
+    const cornerEl = document.getElementById('tool-prop-corner-radius') as HTMLInputElement | null;
+    cornerEl?.addEventListener('input', () => {
+      const val = parseInt(cornerEl.value, 10) || 0;
+      defaults.rx = val;
+      defaults.ry = val;
+      const valLabel = document.getElementById('tool-corner-radius-val');
+      if (valLabel) valLabel.textContent = `${val}px`;
+      this.persistToolDefaults();
+    });
+
+    for (const [id, key] of [
+      ['tool-prop-arrow-line-style', 'line_style'],
+      ['tool-prop-arrowhead', 'arrowhead'],
+      ['tool-prop-shape-line-style', 'line_style'],
+      ['tool-prop-shape-fill-style', 'fill_style'],
+    ] as const) {
+      const sel = document.getElementById(id) as HTMLSelectElement | null;
+      sel?.addEventListener('change', () => {
+        (defaults as any)[key] = sel.value;
+        this.persistToolDefaults();
+      });
+    }
+
+    for (const [id, key] of [
+      ['tool-prop-has-text', 'has_text'],
+      ['tool-prop-target-box', 'target_box'],
+      ['tool-prop-box', 'box'],
+      ['tool-prop-badge-arrow', 'arrow'],
+      ['tool-prop-mosaic-rounded', 'rounded'],
+      ['tool-prop-shadow', 'shadow'],
+      ['tool-prop-outline', 'outline'],
+    ] as const) {
+      const cb = document.getElementById(id) as HTMLInputElement | null;
+      cb?.addEventListener('change', () => {
+        (defaults as any)[key] = cb.checked;
+        this.persistToolDefaults();
+        if (key === 'outline') {
+          const details = document.getElementById('tool-outline-details');
+          if (details) details.style.display = cb.checked ? 'flex' : 'none';
+        }
+        if (key === 'target_box') {
+          const group = document.getElementById('tool-callout-target-skin-group');
+          if (group) group.style.display = cb.checked ? 'block' : 'none';
+        }
+      });
+    }
+
+    const outlineColorEl = document.getElementById('tool-prop-outline-color') as HTMLInputElement | null;
+    outlineColorEl?.addEventListener('input', () => {
+      defaults.outline_color = outlineColorEl.value;
+      this.persistToolDefaults();
+    });
+    const outlineWidthEl = document.getElementById('tool-prop-outline-width') as HTMLInputElement | null;
+    outlineWidthEl?.addEventListener('change', () => {
+      const val = parseFloat(outlineWidthEl.value);
+      if (Number.isFinite(val) && val > 0) {
+        defaults.outline_width = val;
+        this.persistToolDefaults();
+      }
+    });
+  }
+
   private updateInspector() {
     this.updateLayerList();
     if (this.selection.size>1) { this.updateBulkInspector(); return; }
     if (this.selectedIndex === null || this.selectedIndex >= this.scene.annotations.length) {
+      if (isDrawableTool(this.activeTool)) {
+        this.renderToolStyleInspector(this.activeTool);
+        return;
+      }
       this.inspectorEl.innerHTML = t('<div class="empty-selection">マークを選択してください</div>');
       return;
     }
@@ -2529,6 +3750,7 @@ export class AnnotationEditor {
     const idx = this.selectedIndex;
     const anno = this.scene.annotations[idx];
 
+    const themeColors = getThemeColors(this.scene.theme ?? this.activeTheme);
     let html = t`
       <div class="form-group">
         <label>種類</label>
@@ -2540,13 +3762,40 @@ export class AnnotationEditor {
         <div class="style-palette">
           ${(Object.keys(STYLE_LABELS) as SemanticStyle[])
             .map(
-              (st) =>
-                `<div class="style-chip ${st} ${anno.style === st ? 'selected' : ''}" data-style="${st}" title="${st}">${STYLE_LABELS[st]}</div>`
+              (st) => {
+                const bg = themeColors[st];
+                const fg = contrastTextForHex(bg);
+                return `<div class="style-chip ${st} ${anno.style === st ? 'selected' : ''}" data-style="${st}" style="background-color:${bg};color:${fg};" title="${st}">${STYLE_LABELS[st]}</div>`;
+              }
             )
             .join('')}
         </div>
       </div>
     `;
+
+    const markSkinOptions = this.skinOptionsForType(anno.type);
+    const previewKind = this.previewKindForType(anno.type);
+    const activeMarkColor = themeColors[(anno.style ?? 'primary') as SemanticStyle];
+    if (markSkinOptions && previewKind) {
+      const defaultSkin = anno.type === 'text' ? 'plain' : anno.type === 'mosaic' ? 'pixel' : 'classic';
+      html += `
+        <div class="form-group">
+          <label>${t('デザイン')}</label>
+          ${this.skinChipGridHtml(previewKind, markSkinOptions, (anno as any).skin ?? defaultSkin, 'data-mark-skin', t('デザイン'), 'selected', anno.type === 'mosaic' ? undefined : activeMarkColor)}
+        </div>
+      `;
+    }
+
+    if (anno.type === 'text') {
+      html += `
+        <div class="form-group">
+          <label for="prop-text-align">${t('文字揃え')}</label>
+          <select id="prop-text-align" class="form-control">
+            ${TEXT_ALIGN_OPTIONS.map((o) => `<option value="${o.id}" ${((anno as any).align ?? 'left') === o.id ? 'selected' : ''}>${t(o.label)}</option>`).join('')}
+          </select>
+        </div>
+      `;
+    }
 
     if (anno.type === 'rect') {
       html += this.cornerSliderHtml([anno]);
@@ -2561,9 +3810,66 @@ export class AnnotationEditor {
           `<option value="${value}" ${((anno as any).fill_style ?? 'light') === value ? 'selected' : ''}>${label}</option>`).join('') + '</select></div>';
     }
 
-    if (anno.type === 'callout') {
+    if (anno.type === 'callout' || anno.type === 'step-callout') {
+      if (anno.type === 'step-callout') {
+        html += `<div class="form-group">
+          <label>${t('バッジのデザイン')}</label>
+          ${this.skinChipGridHtml('badge', BADGE_SKIN_OPTIONS, (anno as any).badge_skin ?? 'classic', 'data-mark-badge-skin', t('バッジのデザイン'), 'selected-badge', activeMarkColor)}
+        </div>`;
+      }
       html += `<div class="form-group">
         <label><input id="prop-target-box" type="checkbox" ${anno.target_box !== false ? 'checked' : ''} /> ${t('対象の四角い枠を表示')}</label>
+      </div>
+      <div class="form-group" id="prop-callout-target-skin-group" style="display:${anno.target_box !== false ? 'block' : 'none'};">
+        <label>${t('対象枠のデザイン')}</label>
+        ${this.skinChipGridHtml('rect', SHAPE_SKIN_OPTIONS, (anno as any).target_skin ?? 'classic', 'data-mark-target-skin', t('対象枠のデザイン'), 'selected-target', activeMarkColor)}
+      </div>`;
+    }
+
+    if (anno.type === 'magnifier') {
+      html += `<div class="form-group">
+        <label>${t('レンズの形')}</label>
+        ${this.skinChipGridHtml('magnifier', MAGNIFIER_SHAPE_OPTIONS, anno.shape ?? 'circle', 'data-mark-mag-shape', t('レンズの形'), 'selected-mag', activeMarkColor)}
+      </div>
+      <div class="form-group">
+        <label for="prop-mag-zoom">${t('拡大倍率')}: <span id="mag-zoom-val">${anno.zoom ?? 2.2}x</span></label>
+        <input id="prop-mag-zoom" type="range" class="form-control" min="1.2" max="5" step="0.2" value="${anno.zoom ?? 2.2}" />
+        <label for="prop-mag-radius" style="margin-top:6px;">${t('レンズ半径')}: <span id="mag-radius-val">${anno.radius ?? 60}px</span></label>
+        <input id="prop-mag-radius" type="range" class="form-control" min="24" max="160" step="2" value="${anno.radius ?? 60}" />
+      </div>`;
+    }
+
+    if (anno.type === 'keycap') {
+      const keyStr = Array.isArray(anno.keys) && anno.keys.length ? anno.keys.join(' + ') : (anno.text ?? 'Ctrl + S');
+      html += `<div class="form-group">
+        <label for="prop-keycap-keys">${t('ショートカットキー (+区切り)')}</label>
+        <input id="prop-keycap-keys" class="form-control" type="text" value="${escapeXml(keyStr)}" placeholder="Ctrl + Shift + S" />
+      </div>`;
+    }
+
+    if (anno.type === 'action-icon') {
+      html += `<div class="form-group">
+        <label>${t('操作の種類')}</label>
+        ${this.skinChipGridHtml('action-icon', GESTURE_ACTION_OPTIONS, anno.action ?? 'left-click', 'data-mark-gesture-action', t('操作の種類'), 'selected-act', activeMarkColor)}
+      </div>
+      <div class="form-group">
+        <label for="prop-icon-size">${t('アイコンサイズ')}: <span id="icon-size-val">${anno.size ?? 36}px</span></label>
+        <input id="prop-icon-size" type="range" class="form-control" min="20" max="72" step="2" value="${anno.size ?? 36}" />
+      </div>`;
+    }
+
+    if (anno.type === 'status') {
+      html += `<div class="form-group">
+        <label>${t('ステータス種別')}</label>
+        ${this.skinChipGridHtml('status-kind', STATUS_KIND_OPTIONS, anno.kind ?? 'ok', 'data-mark-status-kind', t('ステータス種別'), 'selected-st-kind', activeMarkColor)}
+      </div>
+      <div class="form-group">
+        <label>${t('デザイン')}</label>
+        ${this.skinChipGridHtml('status-skin', STATUS_SKIN_OPTIONS, anno.skin ?? 'badge', 'data-mark-skin', t('デザイン'), 'selected-st-skin', activeMarkColor)}
+      </div>
+      <div class="form-group">
+        <label for="prop-icon-size">${t('スタンプサイズ')}: <span id="icon-size-val">${anno.size ?? 32}px</span></label>
+        <input id="prop-icon-size" type="range" class="form-control" min="20" max="64" step="2" value="${anno.size ?? 32}" />
       </div>`;
     }
 
@@ -2572,6 +3878,10 @@ export class AnnotationEditor {
       html += `<div class="form-group">
         <label><input id="prop-badge-arrow" type="checkbox" ${anno.arrow ? 'checked' : ''} /> ${t('矢印を表示')}</label>
         <label><input id="prop-target-box" type="checkbox" ${anno.target_box ? 'checked' : ''} /> ${t('対象の四角い枠を表示')}</label>
+      </div>
+      <div class="form-group" id="prop-badge-target-skin-group" style="display:${anno.target_box ? 'block' : 'none'};">
+        <label>${t('対象枠のデザイン')}</label>
+        ${this.skinChipGridHtml('rect', SHAPE_SKIN_OPTIONS, (anno as any).target_skin ?? 'classic', 'data-mark-target-skin', t('対象枠のデザイン'), 'selected-target', activeMarkColor)}
       </div>`;
     }
     const supportsStrokeWidth = ['arrow', 'bezier-arrow', 'step-arrow', 'badge', 'rect', 'rounded-rect', 'circle', 'divider'].includes(anno.type);
@@ -2590,35 +3900,27 @@ export class AnnotationEditor {
     if (isArrowType) {
       const hasText = (anno as any).has_text !== undefined ? Boolean((anno as any).has_text) : Boolean((anno as any).text && String((anno as any).text).trim().length > 0);
       const textVal = (anno as any).text ?? t('クリック');
-      const arrowSkin = (anno as any).arrow_skin ?? 'classic';
+      const arrowSkin: ArrowSkin = (anno as any).arrow_skin ?? 'classic';
+      const supportsLineAndHead = arrowSkin === 'classic' || arrowSkin === 'double';
+      html += `
+        <div class="form-group">
+          <label>${t('矢印の形')}</label>
+          ${this.arrowSkinGridHtml(arrowSkin, 'selected')}
+        </div>
+        <div class="form-group">
+          <label>${t('標準の線')}</label>
+          <select id="prop-arrow-line-style" class="form-control" ${supportsLineAndHead ? '' : 'disabled'}>
+            <option value="solid" ${(anno as any).line_style === undefined || (anno as any).line_style === 'solid' ? 'selected' : ''}>${t('実線')}</option>
+            <option value="dashed" ${(anno as any).line_style === 'dashed' ? 'selected' : ''}>${t('破線')}</option>
+            <option value="dotted" ${(anno as any).line_style === 'dotted' ? 'selected' : ''}>${t('点線')}</option>
+          </select>
+          <label>${t('標準の先端')}</label>
+          <select id="prop-arrowhead" class="form-control" ${supportsLineAndHead ? '' : 'disabled'}>
+            <option value="filled" ${(anno as any).arrowhead === undefined || (anno as any).arrowhead === 'filled' ? 'selected' : ''}>${t('塗りつぶし')}</option>
+            <option value="open" ${(anno as any).arrowhead === 'open' ? 'selected' : ''}>${t('輪郭のみ')}</option>
+          </select>
+        </div>`;
       html += t`
-        <div class="form-group">
-          <label>矢印の形</label>
-          <div class="arrow-skin-options" role="group" aria-label="矢印の形">
-            <button type="button" class="arrow-skin-option ${arrowSkin === 'classic' ? 'active' : ''}" data-arrow-skin="classic" aria-pressed="${arrowSkin === 'classic'}" title="標準">
-              <svg viewBox="0 0 80 30" aria-hidden="true"><path d="M 7 15 H 57" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M 55 5 L 74 15 L 55 25 Z" fill="currentColor"/></svg><span>標準</span>
-            </button>
-            <button type="button" class="arrow-skin-option ${arrowSkin === 'sketch' ? 'active' : ''}" data-arrow-skin="sketch" aria-pressed="${arrowSkin === 'sketch'}" title="手描き風">
-              <svg viewBox="0 0 80 30" aria-hidden="true"><defs><pattern id="arrow-skin-preview-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M 0 0 V 7" stroke="currentColor" stroke-width="1.3"/></pattern></defs><path d="M 5 11 L 53 11 L 53 3 L 75 15 L 53 27 L 53 19 L 5 19 Z" fill="url(#arrow-skin-preview-hatch)" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg><span>手描き風</span>
-            </button>
-            <button type="button" class="arrow-skin-option ${arrowSkin === 'bold' ? 'active' : ''}" data-arrow-skin="bold" aria-pressed="${arrowSkin === 'bold'}" title="先細り">
-              <svg viewBox="0 0 80 30" aria-hidden="true"><path d="M 5 15 L 55 11 L 55 3 L 75 15 L 55 27 L 55 19 Z" fill="currentColor"/></svg><span>先細り</span>
-            </button>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>標準の線</label>
-          <select id="prop-arrow-line-style" class="form-control" ${arrowSkin !== 'classic' ? 'disabled' : ''}>
-            <option value="solid" ${(anno as any).line_style === undefined || (anno as any).line_style === 'solid' ? 'selected' : ''}>実線</option>
-            <option value="dashed" ${(anno as any).line_style === 'dashed' ? 'selected' : ''}>破線</option>
-            <option value="dotted" ${(anno as any).line_style === 'dotted' ? 'selected' : ''}>点線</option>
-          </select>
-          <label>標準の先端</label>
-          <select id="prop-arrowhead" class="form-control" ${arrowSkin !== 'classic' ? 'disabled' : ''}>
-            <option value="filled" ${(anno as any).arrowhead === undefined || (anno as any).arrowhead === 'filled' ? 'selected' : ''}>塗りつぶし</option>
-            <option value="open" ${(anno as any).arrowhead === 'open' ? 'selected' : ''}>輪郭のみ</option>
-          </select>
-        </div>
         <div class="form-group">
           <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; margin-bottom: 6px;">
             <input type="checkbox" id="prop-has-text" ${hasText ? 'checked' : ''} />
@@ -2644,11 +3946,12 @@ export class AnnotationEditor {
           </div>
         </div>
       `;
-    } else if ('text' in anno || ['callout', 'label', 'pin'].includes(anno.type)) {
-      html += t`
+    } else if (anno.type !== 'keycap' && ('text' in anno || ['callout', 'step-callout', 'label', 'text', 'pin', 'action-icon', 'status', 'dimension'].includes(anno.type))) {
+      const placeholder = anno.type === 'dimension' ? ` placeholder="${escapeXml(t('カスタム表記（空欄で自動px計測）'))}"` : '';
+      html += `
         <div class="form-group">
-          <label>テキスト内容</label>
-          <textarea id="prop-text" class="form-control">${(anno as any).text ?? ''}</textarea>
+          <label>${t('テキスト内容')}</label>
+          <textarea id="prop-text" class="form-control"${placeholder}>${escapeXml((anno as any).text ?? '')}</textarea>
         </div>
       `;
       if (anno.type === 'callout' || anno.type === 'label') {
@@ -2697,8 +4000,8 @@ export class AnnotationEditor {
       html += `</div>`;
     }
 
-    // Step number (only for step-arrow and badge)
-    if (anno.type === 'badge' || anno.type === 'step-arrow' || ('step' in anno && anno.type !== 'arrow')) {
+    // Step number (only for step-arrow, step-callout and badge)
+    if (anno.type === 'badge' || anno.type === 'step-arrow' || anno.type === 'step-callout' || ('step' in anno && anno.type !== 'arrow')) {
       html += t`
         <div class="form-group">
           <label for="prop-step">手順番号</label>
@@ -2708,11 +4011,11 @@ export class AnnotationEditor {
     }
 
     // Typography (Font family & Font size)
-    const showTypography = anno.type === 'callout' || anno.type === 'label' || anno.type === 'pin' || anno.type === 'badge' || anno.type === 'step-arrow' ||
+    const showTypography = anno.type === 'callout' || anno.type === 'step-callout' || anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status' || anno.type === 'dimension' || anno.type === 'pin' || anno.type === 'badge' || anno.type === 'step-arrow' ||
       ((anno.type === 'bezier-arrow' || anno.type === 'arrow') && ((anno as any).has_text ?? Boolean((anno as any).text)));
     if (showTypography) {
       const currentFamily = typeof (anno as any).font_family === 'string' ? (anno as any).font_family.trim() : '';
-      const currentSize = (anno as any).font_size ?? (anno.type === 'badge' || anno.type === 'step-arrow' ? 13 : 14);
+      const currentSize = (anno as any).font_size ?? (anno.type === 'text' ? 20 : anno.type === 'badge' || anno.type === 'step-arrow' ? 13 : 14);
       const standardFonts = ['Arial', 'Noto Sans', 'DejaVu Sans', 'Helvetica', 'Liberation Sans', 'sans-serif', 'serif', 'monospace'];
       const customFontOption = currentFamily && !standardFonts.includes(currentFamily)
         ? `<option value="${escapeXml(currentFamily)}" selected>${escapeXml(currentFamily)}</option>`
@@ -2800,11 +4103,104 @@ export class AnnotationEditor {
     if (anno.type === 'rect') {
       this.bindCornerSlider([idx], [anno]);
     }
-    if (anno.type === 'callout') {
+    if (anno.type === 'callout' || anno.type === 'step-callout') {
       document.getElementById('prop-target-box')?.addEventListener('change', event => {
         anno.target_box = (event.target as HTMLInputElement).checked;
+        const group = document.getElementById('prop-callout-target-skin-group');
+        if (group) group.style.display = anno.target_box ? 'block' : 'none';
         this.pushState(); this.scheduleRender();
       });
+      this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-target-skin]').forEach((button) => {
+        button.addEventListener('click', () => {
+          (anno as any).target_skin = button.dataset.markTargetSkin;
+          this.pushState();
+          this.updateInspector();
+          this.scheduleRender();
+        });
+      });
+      this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-badge-skin]').forEach((button) => {
+        button.addEventListener('click', () => {
+          (anno as any).badge_skin = button.dataset.markBadgeSkin;
+          this.pushState();
+          this.updateInspector();
+          this.scheduleRender();
+        });
+      });
+    }
+    if (anno.type === 'magnifier') {
+      this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-mag-shape]').forEach((button) => {
+        button.addEventListener('click', () => {
+          anno.shape = button.dataset.markMagShape as any;
+          this.pushState();
+          this.updateInspector();
+          this.scheduleRender();
+        });
+      });
+      const zoomEl = document.getElementById('prop-mag-zoom') as HTMLInputElement | null;
+      zoomEl?.addEventListener('input', () => {
+        anno.zoom = parseFloat(zoomEl.value);
+        const lbl = document.getElementById('mag-zoom-val');
+        if (lbl) lbl.textContent = `${anno.zoom}x`;
+        this.scheduleRender();
+      });
+      zoomEl?.addEventListener('change', () => this.pushState());
+      const radiusEl = document.getElementById('prop-mag-radius') as HTMLInputElement | null;
+      radiusEl?.addEventListener('input', () => {
+        anno.radius = parseInt(radiusEl.value, 10) || 60;
+        const lbl = document.getElementById('mag-radius-val');
+        if (lbl) lbl.textContent = `${anno.radius}px`;
+        this.scheduleRender();
+      });
+      radiusEl?.addEventListener('change', () => this.pushState());
+    }
+    if (anno.type === 'keycap') {
+      const keysInput = document.getElementById('prop-keycap-keys') as HTMLInputElement | null;
+      keysInput?.addEventListener('input', () => {
+        const parts = keysInput.value.split('+').map((s) => s.trim()).filter(Boolean);
+        anno.keys = parts.length ? parts : ['Enter'];
+        this.scheduleRender();
+      });
+      keysInput?.addEventListener('change', () => this.pushState());
+    }
+    if (anno.type === 'action-icon') {
+      this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-gesture-action]').forEach((button) => {
+        button.addEventListener('click', () => {
+          anno.action = button.dataset.markGestureAction as any;
+          if (anno.action === 'drag' && !anno.end && anno.at) {
+            anno.end = [anno.at[0] + 80, anno.at[1]];
+          }
+          this.pushState();
+          this.updateInspector();
+          this.updateHandles();
+          this.scheduleRender();
+        });
+      });
+      const sizeEl = document.getElementById('prop-icon-size') as HTMLInputElement | null;
+      sizeEl?.addEventListener('input', () => {
+        anno.size = parseInt(sizeEl.value, 10) || 36;
+        const lbl = document.getElementById('icon-size-val');
+        if (lbl) lbl.textContent = `${anno.size}px`;
+        this.scheduleRender();
+      });
+      sizeEl?.addEventListener('change', () => this.pushState());
+    }
+    if (anno.type === 'status') {
+      this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-status-kind]').forEach((button) => {
+        button.addEventListener('click', () => {
+          anno.kind = button.dataset.markStatusKind as any;
+          this.pushState();
+          this.updateInspector();
+          this.scheduleRender();
+        });
+      });
+      const sizeEl = document.getElementById('prop-icon-size') as HTMLInputElement | null;
+      sizeEl?.addEventListener('input', () => {
+        anno.size = parseInt(sizeEl.value, 10) || 32;
+        const lbl = document.getElementById('icon-size-val');
+        if (lbl) lbl.textContent = `${anno.size}px`;
+        this.scheduleRender();
+      });
+      sizeEl?.addEventListener('change', () => this.pushState());
     }
     if (anno.type === 'badge') {
       document.getElementById('prop-badge-arrow')?.addEventListener('change', event => {
@@ -2813,7 +4209,17 @@ export class AnnotationEditor {
       });
       document.getElementById('prop-target-box')?.addEventListener('change', event => {
         anno.target_box = (event.target as HTMLInputElement).checked;
+        const group = document.getElementById('prop-badge-target-skin-group');
+        if (group) group.style.display = anno.target_box ? 'block' : 'none';
         this.pushState(); this.scheduleRender();
+      });
+      this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-target-skin]').forEach((button) => {
+        button.addEventListener('click', () => {
+          (anno as any).target_skin = button.dataset.markTargetSkin;
+          this.pushState();
+          this.updateInspector();
+          this.scheduleRender();
+        });
       });
     }
     const mosaicStrength = document.getElementById('prop-mosaic-strength') as HTMLInputElement | null;
@@ -2834,6 +4240,7 @@ export class AnnotationEditor {
           c.classList.toggle('selected', c === chip);
         });
         this.pushState();
+        this.updateLayerList();
         this.scheduleRender();
       });
     });
@@ -2851,6 +4258,21 @@ export class AnnotationEditor {
       strokeWidthEl.addEventListener('change', () => this.pushState());
     }
 
+    this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-mark-skin]').forEach((button) => {
+      button.addEventListener('click', () => {
+        (anno as any).skin = button.dataset.markSkin;
+        this.pushState();
+        this.updateInspector();
+        this.scheduleRender();
+      });
+    });
+    const textAlignSelect = document.getElementById('prop-text-align') as HTMLSelectElement | null;
+    textAlignSelect?.addEventListener('change', () => {
+      (anno as any).align = textAlignSelect.value;
+      this.pushState();
+      this.scheduleRender();
+    });
+
     // Text toggle checkbox for arrows
     const hasTextCheckbox = document.getElementById('prop-has-text') as HTMLInputElement | null;
     this.inspectorEl.querySelectorAll<HTMLButtonElement>('.arrow-skin-option').forEach((button) => {
@@ -2866,6 +4288,7 @@ export class AnnotationEditor {
       select?.addEventListener('change', () => {
         (anno as any)[key] = select.value;
         this.pushState();
+        this.updateLayerList();
         this.scheduleRender();
       });
     }
@@ -3479,7 +4902,7 @@ export class AnnotationEditor {
 
     // Number badges are laid out outside their target rectangles. Use their
     // rendered canvas coordinates, which remain independent of editor zoom.
-    for (const element of this.svgLayerEl.querySelectorAll<SVGGraphicsElement>('circle[data-badge-index], rect[data-label-index]')) {
+    for (const element of this.svgLayerEl.querySelectorAll<SVGGraphicsElement>('[data-badge-index], [data-label-index], [data-text-index], [data-keycap-index], [data-action-icon-index], [data-status-index], [data-dimension-index], [data-magnifier-lens]')) {
       const box = element.getBBox();
       includePoint([box.x, box.y], 2);
       includePoint([box.x + box.width, box.y + box.height], 2);

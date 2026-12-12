@@ -147,7 +147,18 @@
                 "enum": [
                   "classic",
                   "sketch",
-                  "bold"
+                  "bold",
+                  "fat",
+                  "block",
+                  "block-3d",
+                  "wavy",
+                  "zigzag",
+                  "loop",
+                  "chevron",
+                  "double",
+                  "feathered",
+                  "brush",
+                  "elbow"
                 ],
                 "default": "classic"
               },
@@ -271,6 +282,9 @@
                 "type": "number",
                 "minimum": 0.5,
                 "maximum": 12
+              },
+              "skin": {
+                "$ref": "#/$defs/shapeSkin"
               }
             },
             "required": [
@@ -356,6 +370,9 @@
                 "type": "number",
                 "minimum": 0.5,
                 "maximum": 12
+              },
+              "skin": {
+                "$ref": "#/$defs/shapeSkin"
               }
             },
             "required": [
@@ -433,6 +450,9 @@
                 "type": "number",
                 "minimum": 0.5,
                 "maximum": 12
+              },
+              "skin": {
+                "$ref": "#/$defs/shapeSkin"
               }
             },
             "required": [
@@ -544,6 +564,9 @@
               },
               "background": {
                 "type": "boolean"
+              },
+              "skin": {
+                "$ref": "#/$defs/labelSkin"
               }
             },
             "required": [
@@ -652,6 +675,12 @@
               },
               "background": {
                 "type": "boolean"
+              },
+              "skin": {
+                "$ref": "#/$defs/calloutSkin"
+              },
+              "target_skin": {
+                "$ref": "#/$defs/shapeSkin"
               }
             },
             "required": [
@@ -761,6 +790,12 @@
                 "type": "number",
                 "minimum": 0.5,
                 "maximum": 12
+              },
+              "skin": {
+                "$ref": "#/$defs/badgeSkin"
+              },
+              "target_skin": {
+                "$ref": "#/$defs/shapeSkin"
               }
             },
             "required": [
@@ -890,6 +925,9 @@
                   "step",
                   "pink"
                 ]
+              },
+              "skin": {
+                "$ref": "#/$defs/spotlightSkin"
               }
             },
             "required": [
@@ -936,6 +974,9 @@
                   "step",
                   "pink"
                 ]
+              },
+              "skin": {
+                "$ref": "#/$defs/mosaicSkin"
               }
             },
             "required": [
@@ -1242,7 +1283,18 @@
                 "enum": [
                   "classic",
                   "sketch",
-                  "bold"
+                  "bold",
+                  "fat",
+                  "block",
+                  "block-3d",
+                  "wavy",
+                  "zigzag",
+                  "loop",
+                  "chevron",
+                  "double",
+                  "feathered",
+                  "brush",
+                  "elbow"
                 ],
                 "default": "classic"
               },
@@ -1422,6 +1474,467 @@
                 }
               }
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "text"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/targetRect"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ]
+              },
+              "at": {
+                "$ref": "#/$defs/point2D"
+              },
+              "text": {
+                "type": "string"
+              },
+              "skin": {
+                "$ref": "#/$defs/textSkin"
+              },
+              "align": {
+                "$ref": "#/$defs/textAlign"
+              },
+              "font_family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "font_size": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "max_width": {
+                "type": "number",
+                "minimum": 40
+              },
+              "style": {
+                "$ref": "#/$defs/semanticStyle"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "step-callout"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/targetRect"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ]
+              },
+              "target_box": {
+                "type": "boolean"
+              },
+              "target_skin": {
+                "$ref": "#/$defs/shapeSkin"
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "skin": {
+                "$ref": "#/$defs/calloutSkin"
+              },
+              "badge_skin": {
+                "$ref": "#/$defs/badgeSkin"
+              },
+              "font_family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "font_size": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "max_width": {
+                "type": "number",
+                "minimum": 40
+              },
+              "style": {
+                "$ref": "#/$defs/semanticStyle"
+              },
+              "position": {
+                "$ref": "#/$defs/positionHint"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              },
+              "box": {
+                "type": "boolean"
+              },
+              "boxed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "target",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "magnifier"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/targetRect"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ]
+              },
+              "at": {
+                "$ref": "#/$defs/point2D"
+              },
+              "zoom": {
+                "type": "number",
+                "minimum": 1.2,
+                "maximum": 6
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 20,
+                "maximum": 240
+              },
+              "shape": {
+                "$ref": "#/$defs/magnifierShape"
+              },
+              "style": {
+                "$ref": "#/$defs/semanticStyle"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              }
+            },
+            "required": [
+              "type",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "keycap"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/targetRect"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ]
+              },
+              "at": {
+                "$ref": "#/$defs/point2D"
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "text": {
+                "type": "string"
+              },
+              "skin": {
+                "$ref": "#/$defs/keycapSkin"
+              },
+              "font_family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "font_size": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "style": {
+                "$ref": "#/$defs/semanticStyle"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "action-icon"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/targetRect"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ]
+              },
+              "at": {
+                "$ref": "#/$defs/point2D"
+              },
+              "end": {
+                "$ref": "#/$defs/point2D"
+              },
+              "action": {
+                "$ref": "#/$defs/gestureAction"
+              },
+              "text": {
+                "type": "string"
+              },
+              "size": {
+                "type": "number",
+                "minimum": 16,
+                "maximum": 96
+              },
+              "font_family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "font_size": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "style": {
+                "$ref": "#/$defs/semanticStyle"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 12
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "status"
+              },
+              "kind": {
+                "$ref": "#/$defs/statusKind"
+              },
+              "skin": {
+                "$ref": "#/$defs/statusSkin"
+              },
+              "at": {
+                "$ref": "#/$defs/point"
+              },
+              "target": {
+                "$ref": "#/$defs/target"
+              },
+              "text": {
+                "type": "string"
+              },
+              "size": {
+                "type": "number",
+                "minimum": 16
+              },
+              "style": {
+                "$ref": "#/$defs/style"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string"
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0
+              },
+              "font_family": {
+                "type": "string"
+              },
+              "font_size": {
+                "type": "number",
+                "minimum": 6
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "dimension"
+              },
+              "skin": {
+                "$ref": "#/$defs/dimensionSkin"
+              },
+              "start": {
+                "$ref": "#/$defs/point"
+              },
+              "end": {
+                "$ref": "#/$defs/point"
+              },
+              "target": {
+                "$ref": "#/$defs/target"
+              },
+              "text": {
+                "type": "string"
+              },
+              "style": {
+                "$ref": "#/$defs/style"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "outline_color": {
+                "type": "string"
+              },
+              "outline_width": {
+                "type": "number",
+                "minimum": 0
+              },
+              "font_family": {
+                "type": "string"
+              },
+              "font_size": {
+                "type": "number",
+                "minimum": 6
+              }
+            },
+            "additionalProperties": false
           }
         ]
       }
@@ -1437,6 +1950,9 @@
       "type": "number",
       "minimum": 0.5,
       "maximum": 12
+    },
+    "theme": {
+      "$ref": "#/$defs/themeId"
     }
   },
   "required": [
@@ -1559,6 +2075,177 @@
         "height"
       ],
       "additionalProperties": false
+    },
+    "themeId": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "sketch",
+        "pop",
+        "minimal",
+        "manual",
+        "pastel",
+        "cyber",
+        "retro",
+        "blueprint",
+        "highlighter"
+      ]
+    },
+    "shapeSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "sketch",
+        "double",
+        "bracket",
+        "marker",
+        "neon",
+        "tape",
+        "stamp",
+        "hatched"
+      ]
+    },
+    "calloutSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "sketch",
+        "speech",
+        "cloud",
+        "sticky",
+        "pill",
+        "cyber",
+        "minimal"
+      ]
+    },
+    "labelSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "sketch",
+        "pill",
+        "tag",
+        "ribbon",
+        "sticky",
+        "outlined",
+        "cyber"
+      ]
+    },
+    "textSkin": {
+      "type": "string",
+      "enum": [
+        "plain",
+        "heading",
+        "marker",
+        "underline",
+        "box",
+        "sketch-box",
+        "pill",
+        "tag",
+        "ribbon",
+        "sticky",
+        "outlined",
+        "cyber",
+        "stamp",
+        "sticker",
+        "neon"
+      ]
+    },
+    "textAlign": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    "badgeSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "sketch",
+        "ring",
+        "square",
+        "hexagon",
+        "diamond",
+        "ribbon",
+        "double-ring"
+      ]
+    },
+    "mosaicSkin": {
+      "type": "string",
+      "enum": [
+        "pixel",
+        "blur",
+        "solid",
+        "frosted",
+        "hatched",
+        "dots"
+      ]
+    },
+    "spotlightSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "glow",
+        "dashed-frame",
+        "bracket-frame",
+        "vignette",
+        "warm"
+      ]
+    },
+    "magnifierShape": {
+      "type": "string",
+      "enum": [
+        "circle",
+        "rounded-rect"
+      ]
+    },
+    "keycapSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "dark",
+        "sketch",
+        "flat",
+        "cyber"
+      ]
+    },
+    "gestureAction": {
+      "type": "string",
+      "enum": [
+        "left-click",
+        "right-click",
+        "double-click",
+        "drag",
+        "scroll"
+      ]
+    },
+    "statusKind": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "ng",
+        "warning",
+        "tip"
+      ]
+    },
+    "statusSkin": {
+      "type": "string",
+      "enum": [
+        "badge",
+        "stamp",
+        "pill",
+        "minimal"
+      ]
+    },
+    "dimensionSkin": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "dashed",
+        "blueprint"
+      ]
     }
   }
 }
