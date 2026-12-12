@@ -62,6 +62,31 @@ enum Commands {
         #[arg(short, long)]
         output: std::path::PathBuf,
     },
+    /// Recursively strip MarkIts editing metadata from a directory or image for release
+    Sanitize {
+        /// Directory or image file to sanitize
+        input: std::path::PathBuf,
+        /// Destination directory or file (mirrors directory structure; copies clean images unchanged)
+        #[arg(short = 'o', long = "out", alias = "output", conflicts_with = "in_place")]
+        out: Option<std::path::PathBuf>,
+        /// Strip metadata in-place only on files containing MarkIts editing metadata
+        #[arg(long, conflicts_with = "out")]
+        in_place: bool,
+        /// Report which files would be sanitized without writing any changes
+        #[arg(long)]
+        dry_run: bool,
+        /// Output machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify a directory or image contains no MarkIts editing metadata (exits 1 if any found)
+    CheckClean {
+        /// Directory or image file to inspect
+        path: std::path::PathBuf,
+        /// Output machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
     /// Render annotation JSON into SVG or an annotated PNG, WebP, or JPEG XL
     Render {
         /// Path to JSON file, or '-' to read from standard input
@@ -417,6 +442,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let stripped = markits::image_metadata::strip_markits_metadata(&source)?;
             fs::write(&output, stripped)?;
             println!("Saved image without MarkIts metadata: {}", output.display());
+        }
+        Commands::Sanitize {
+            input,
+            out,
+            in_place,
+            dry_run,
+            json,
+        } => {
+            cli_commands::sanitize(&input, out.as_deref(), in_place, dry_run, json)?;
+        }
+        Commands::CheckClean { path, json } => {
+            let is_clean = cli_commands::check_clean(&path, json)?;
+            if !is_clean {
+                std::process::exit(1);
+            }
         }
         Commands::Render {
             input,

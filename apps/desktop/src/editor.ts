@@ -1840,9 +1840,22 @@ export class AnnotationEditor {
 
   private annotationDragState(index: number) {
     const state = JSON.parse(JSON.stringify(this.scene.annotations[index]));
+    const box = this.bounds(index);
+    state._initialBounds = box;
     if (state.type === 'label' && !state.at) {
-      const box = this.bounds(index);
       state.at = [box.x, box.y];
+    }
+    if (state.type === 'magnifier') {
+      const visibleIndices = this.scene.annotations.map((_, i) => i)
+        .filter(i => !this.scene.hidden_annotations?.includes(i));
+      const renderedIdx = visibleIndices.indexOf(index);
+      const lensEl = renderedIdx >= 0
+        ? this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens="${renderedIdx}"]`)
+        : this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens]`);
+      const [tx, ty, tw, th] = state.target ?? [0, 0, 48, 48];
+      const lx = state.at ? state.at[0] : (lensEl ? Number(lensEl.dataset.cx) : tx + tw + 90);
+      const ly = state.at ? state.at[1] : (lensEl ? Number(lensEl.dataset.cy) : ty + th / 2);
+      state._initialLensCenter = [lx, ly];
     }
     return state;
   }
@@ -1969,6 +1982,27 @@ export class AnnotationEditor {
         }
       } else if (anno.type === 'magnifier' && this.activeHandle.type === 'lens') {
         (anno as any).at = [Math.round(coords.x), Math.round(coords.y)];
+      } else if (anno.type === 'magnifier' && this.activeHandle.type === 'lens-radius') {
+        const [lx, ly] = initial._initialLensCenter ?? (anno.at ?? [anno.target[0] + anno.target[2] + 90, anno.target[1] + anno.target[3] / 2]);
+        const newRadius = Math.round(Math.max(24, Math.min(240, Math.hypot(coords.x - lx, coords.y - ly))));
+        (anno as any).radius = newRadius;
+      } else if (this.activeHandle.type === 'scale' && (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status')) {
+        const b = initial._initialBounds ?? { x: this.dragStartX - 32, y: this.dragStartY - 32, width: 32, height: 32 };
+        const origW = Math.max(16, b.width);
+        const origH = Math.max(16, b.height);
+        const origDiag = Math.hypot(origW, origH);
+        const curDiag = Math.hypot(Math.max(8, coords.x - b.x), Math.max(8, coords.y - b.y));
+        const ratio = Math.max(0.25, Math.min(6.0, curDiag / origDiag));
+        if (anno.type === 'action-icon') {
+          const baseSize = Number(initial.size ?? 36);
+          (anno as any).size = Math.round(Math.max(16, Math.min(128, baseSize * ratio)));
+        } else if (anno.type === 'status') {
+          const baseSize = Number(initial.size ?? 32);
+          (anno as any).size = Math.round(Math.max(16, Math.min(128, baseSize * ratio)));
+        } else {
+          const baseFont = Number(initial.font_size ?? (anno.type === 'text' ? 20 : 14));
+          (anno as any).font_size = Math.round(Math.max(10, Math.min(120, baseFont * ratio)));
+        }
       } else if (anno.type === 'action-icon' && this.activeHandle.type === 'end') {
         (anno as any).end = [Math.round(coords.x), Math.round(coords.y)];
       } else if ('target' in anno) {
@@ -1984,6 +2018,29 @@ export class AnnotationEditor {
             target[2] = moved.rect[2]; target[3] = moved.rect[3];
           }
           this.renderAllSnapTargets(moved.rect ? { x: target[0], y: target[1], snapped: true, element: moved.element } : undefined);
+        } else if (this.activeHandle.type === 'nw') {
+          const right = initTarget[0] + initTarget[2];
+          const bottom = initTarget[1] + initTarget[3];
+          const newX = Math.min(right - 20, Math.max(0, Math.round(snap.snapped ? curX : initTarget[0] + dx)));
+          const newY = Math.min(bottom - 20, Math.max(0, Math.round(snap.snapped ? curY : initTarget[1] + dy)));
+          target[0] = newX;
+          target[1] = newY;
+          target[2] = Math.max(20, right - newX);
+          target[3] = Math.max(20, bottom - newY);
+        } else if (this.activeHandle.type === 'ne') {
+          const bottom = initTarget[1] + initTarget[3];
+          const newY = Math.min(bottom - 20, Math.max(0, Math.round(snap.snapped ? curY : initTarget[1] + dy)));
+          const newW = snap.snapped ? Math.max(20, Math.round(curX - initTarget[0])) : Math.max(20, Math.round(initTarget[2] + dx));
+          target[1] = newY;
+          target[2] = newW;
+          target[3] = Math.max(20, bottom - newY);
+        } else if (this.activeHandle.type === 'sw') {
+          const right = initTarget[0] + initTarget[2];
+          const newX = Math.min(right - 20, Math.max(0, Math.round(snap.snapped ? curX : initTarget[0] + dx)));
+          const newH = snap.snapped ? Math.max(20, Math.round(curY - initTarget[1])) : Math.max(20, Math.round(initTarget[3] + dy));
+          target[0] = newX;
+          target[2] = Math.max(20, right - newX);
+          target[3] = newH;
         } else if (this.activeHandle.type === 'se') {
           let rectSnapped = false;
           if (!e.altKey && this.isSnapEnabled) {
@@ -2822,6 +2879,7 @@ export class AnnotationEditor {
     } else if (anno.type === 'label' || anno.type === 'text' || anno.type === 'keycap' || anno.type === 'action-icon' || anno.type === 'status') {
       const box = this.bounds(idx);
       this.selectionBox(box.x, box.y, box.width, box.height, idx);
+      this.addSvgHandle(box.x + box.width, box.y + box.height, 'scale', idx, 'handle-point');
       if (anno.type === 'action-icon' && anno.action === 'drag') {
         const start = anno.at ?? [box.x + box.width / 2, box.y + box.height / 2];
         const end = anno.end ?? [start[0] + (anno.size ?? 36) * 2.2, start[1]];
@@ -2842,13 +2900,21 @@ export class AnnotationEditor {
       rect.dataset.annotationIndex = idx.toString();
       this.handlesLayerEl.appendChild(rect);
 
+      this.addSvgHandle(x, y, 'nw', idx, 'handle-point');
+      this.addSvgHandle(x + w, y, 'ne', idx, 'handle-point');
+      this.addSvgHandle(x, y + h, 'sw', idx, 'handle-point');
       this.addSvgHandle(x + w, y + h, 'se', idx, 'handle-point');
       this.addSvgMoveHandle(x + w / 2, y + h / 2, idx);
       if (anno.type === 'magnifier') {
-        const lensEl = this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens]`);
+        const renderedIdx = visibleIndices.indexOf(idx);
+        const lensEl = renderedIdx >= 0
+          ? this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens="${renderedIdx}"]`)
+          : this.svgLayerEl.querySelector<SVGElement>(`[data-magnifier-lens]`);
         const lx = anno.at ? anno.at[0] : (lensEl ? Number(lensEl.dataset.cx) : x + w + 90);
         const ly = anno.at ? anno.at[1] : (lensEl ? Number(lensEl.dataset.cy) : y + h / 2);
+        const radius = Number(anno.radius ?? 60);
         this.addSvgHandle(lx, ly, 'lens', idx, 'handle-point control');
+        this.addSvgHandle(lx + radius, ly, 'lens-radius', idx, 'handle-point');
       }
     }
   }
@@ -2873,10 +2939,11 @@ export class AnnotationEditor {
       }
       return;
     }
-    if (annotation.type === 'label') {
+    if (annotation.type === 'label' || annotation.type === 'text' || annotation.type === 'keycap' || annotation.type === 'action-icon' || annotation.type === 'status') {
       const box = this.bounds(index);
       set(this.handlesLayerEl.querySelector(`[data-selection-index="${index}"]`), box);
       set(this.handlesLayerEl.querySelector(`[data-label-proxy-index="${index}"]`), box);
+      set(this.handlesLayerEl.querySelector(`circle[data-handle-type="scale"][data-annotation-index="${index}"]`), { cx: box.x + box.width, cy: box.y + box.height });
       return;
     }
     if (!('target' in annotation) || !annotation.target) return;
@@ -2885,12 +2952,21 @@ export class AnnotationEditor {
     if (box) {
       for (const [key, value] of Object.entries({ x, y, width, height })) box.setAttribute(key, String(value));
     }
-    const resize = this.handlesLayerEl.querySelector<SVGCircleElement>(`circle[data-handle-type="se"][data-annotation-index="${index}"]`);
-    resize?.setAttribute('cx', String(x + width));
-    resize?.setAttribute('cy', String(y + height));
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="nw"][data-annotation-index="${index}"]`), { cx: x, cy: y });
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="ne"][data-annotation-index="${index}"]`), { cx: x + width, cy: y });
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="sw"][data-annotation-index="${index}"]`), { cx: x, cy: y + height });
+    set(this.handlesLayerEl.querySelector(`circle[data-handle-type="se"][data-annotation-index="${index}"]`), { cx: x + width, cy: y + height });
     const move = this.handlesLayerEl.querySelector<SVGGElement>(`g[data-move-handle-index="${index}"]`);
     if (move) {
       move.setAttribute('transform', `translate(${x + width / 2 - Number(move.dataset.centerX)} ${y + height / 2 - Number(move.dataset.centerY)})`);
+    }
+    if (annotation.type === 'magnifier') {
+      const lensEl = this.handlesLayerEl.querySelector<SVGCircleElement>(`circle[data-handle-type="lens"][data-annotation-index="${index}"]`);
+      const lx = annotation.at ? annotation.at[0] : (lensEl ? Number(lensEl.getAttribute('cx')) : x + width + 90);
+      const ly = annotation.at ? annotation.at[1] : (lensEl ? Number(lensEl.getAttribute('cy')) : y + height / 2);
+      const radius = Number(annotation.radius ?? 60);
+      set(lensEl, { cx: lx, cy: ly });
+      set(this.handlesLayerEl.querySelector(`circle[data-handle-type="lens-radius"][data-annotation-index="${index}"]`), { cx: lx + radius, cy: ly });
     }
   }
 
@@ -2923,7 +2999,16 @@ export class AnnotationEditor {
     circle.setAttribute('cy', cy.toString());
     circle.setAttribute('r', '6');
     circle.setAttribute('class', className);
-    circle.style.cursor = type === 'se' ? 'nwse-resize' : type === 'move' ? 'move' : 'crosshair';
+    circle.style.cursor =
+      type === 'se' || type === 'nw' || type === 'scale'
+        ? 'nwse-resize'
+        : type === 'ne' || type === 'sw'
+          ? 'nesw-resize'
+          : type === 'lens-radius'
+            ? 'ew-resize'
+            : type === 'move' || type === 'lens'
+              ? 'move'
+              : 'crosshair';
     circle.dataset.handleType = type;
     circle.dataset.annotationIndex = index.toString();
     this.handlesLayerEl.appendChild(circle);

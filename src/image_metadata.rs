@@ -23,6 +23,70 @@ fn clean_xmp(data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(xml.into_bytes())
 }
 
+/// Inspect an image buffer and return any MarkIts editing metadata keys found
+/// without decoding pixels. Returns an empty Vec if the image is clean (or is
+/// a format such as JPEG that never carries MarkIts edit metadata).
+pub fn find_markits_metadata_keys(bytes: &[u8]) -> Result<Vec<String>, String> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return find_png_markits_keys(bytes);
+    }
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        return find_container_markits_keys(bytes, true);
+    }
+    if bytes.starts_with(b"\0\0\0\x0cJXL \x0d\x0a\x87\x0a") {
+        return find_container_markits_keys(bytes, false);
+    }
+    Ok(Vec::new())
+}
+
+fn find_png_markits_keys(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    let mut offset = 8usize;
+    let mut ended = false;
+    while offset < bytes.len() {
+        let header = bytes
+            .get(offset..offset.checked_add(8).ok_or("Invalid PNG offset")?)
+            .ok_or("Truncated PNG chunk")?;
+        let length = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let end = offset
+            .checked_add(12)
+            .and_then(|n| n.checked_add(length))
+            .filter(|&n| n <= bytes.len())
+            .ok_or("Truncated PNG data")?;
+        let kind = &header[4..];
+        let data = &bytes[offset + 8..end - 4];
+        let is_text = [b"tEXt", b"zTXt", b"iTXt"].contains(&kind.try_into().unwrap());
+        if is_text {
+            if let Some(key_bytes) = data.split(|&b| b == 0).next() {
+                if key_bytes.starts_with(b"markits:") {
+                    let key = String::from_utf8_lossy(key_bytes).into_owned();
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+        }
+        offset = end;
+        if kind == b"IEND" {
+            ended = true;
+            break;
+        }
+    }
+    if !ended || offset != bytes.len() {
+        return Err("Invalid PNG end".into());
+    }
+    Ok(keys)
+}
+
+fn find_container_markits_keys(bytes: &[u8], webp: bool) -> Result<Vec<String>, String> {
+    let stripped = strip_container(bytes, webp)?;
+    if stripped != bytes {
+        Ok(vec!["markits:payload".to_string()])
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 /// Remove all `markits:*` PNG text chunks or MarkIts XMP payloads in WebP/JXL.
 /// Other metadata (including color profiles) and compressed image data are kept.
 pub fn strip_markits_metadata(bytes: &[u8]) -> Result<Vec<u8>, String> {

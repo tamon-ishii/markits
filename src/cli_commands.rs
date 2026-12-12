@@ -815,3 +815,210 @@ pub fn validate_recording(recording: &OperationRecording) -> Result<()> {
     }
     Ok(())
 }
+
+fn is_supported_release_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .is_some_and(|ext| matches!(ext.as_str(), "png" | "webp" | "jxl" | "jpg" | "jpeg"))
+}
+
+fn collect_image_files(root: &Path) -> Result<Vec<PathBuf>> {
+    if !root.exists() {
+        return Err(format!("Path does not exist: {}", root.display()).into());
+    }
+    if root.is_file() {
+        return Ok(vec![root.to_path_buf()]);
+    }
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(&dir)?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name == ".git" {
+                    continue;
+                }
+                stack.push(path);
+            } else if path.is_file() && is_supported_release_image(&path) {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[derive(Debug, Serialize)]
+struct SanitizedFileReport {
+    path: String,
+    output: String,
+    keys: Vec<String>,
+    bytes_saved: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SanitizeReport {
+    dry_run: bool,
+    scanned: usize,
+    sanitized_count: usize,
+    already_clean_count: usize,
+    sanitized: Vec<SanitizedFileReport>,
+}
+
+pub fn sanitize(
+    input: &Path,
+    output: Option<&Path>,
+    in_place: bool,
+    dry_run: bool,
+    json: bool,
+) -> Result<()> {
+    if !in_place && output.is_none() {
+        return Err("Specify either --out <DIR_OR_FILE> or --in-place".into());
+    }
+    if in_place && output.is_some() {
+        return Err("Cannot combine --in-place with --out".into());
+    }
+    let files = collect_image_files(input)?;
+    let input_is_dir = input.is_dir();
+    let mut sanitized = Vec::new();
+    let mut already_clean_count = 0usize;
+
+    for file in &files {
+        let bytes = fs::read(file)?;
+        let keys = markits::image_metadata::find_markits_metadata_keys(&bytes)?;
+        let dest = if in_place {
+            file.clone()
+        } else {
+            let out_root = output.unwrap();
+            if input_is_dir {
+                let rel = file.strip_prefix(input).unwrap_or(file);
+                out_root.join(rel)
+            } else if out_root.is_dir() {
+                out_root.join(file.file_name().unwrap_or_default())
+            } else {
+                out_root.to_path_buf()
+            }
+        };
+
+        if !keys.is_empty() {
+            let stripped = markits::image_metadata::strip_markits_metadata(&bytes)?;
+            let bytes_saved = bytes.len().saturating_sub(stripped.len());
+            if !dry_run {
+                if let Some(parent) = dest.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&dest, &stripped)?;
+            }
+            sanitized.push(SanitizedFileReport {
+                path: file.display().to_string(),
+                output: dest.display().to_string(),
+                keys,
+                bytes_saved,
+            });
+        } else {
+            already_clean_count += 1;
+            if !in_place && !dry_run {
+                if let Some(parent) = dest.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&dest, &bytes)?;
+            }
+        }
+    }
+
+    let report = SanitizeReport {
+        dry_run,
+        scanned: files.len(),
+        sanitized_count: sanitized.len(),
+        already_clean_count,
+        sanitized,
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        let verb = if dry_run {
+            "Would sanitize"
+        } else {
+            "Sanitized"
+        };
+        println!(
+            "{} {} of {} image(s) ({} already clean).",
+            verb, report.sanitized_count, report.scanned, report.already_clean_count
+        );
+        for item in &report.sanitized {
+            println!(
+                "  {} -> {} (removed {}, saved {} bytes)",
+                item.path,
+                item.output,
+                item.keys.join(", "),
+                item.bytes_saved
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+struct DirtyFileReport {
+    path: String,
+    keys: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct CheckCleanReport {
+    clean: bool,
+    scanned: usize,
+    dirty_count: usize,
+    dirty: Vec<DirtyFileReport>,
+}
+
+pub fn check_clean(input: &Path, json: bool) -> Result<bool> {
+    let files = collect_image_files(input)?;
+    let mut dirty = Vec::new();
+    for file in &files {
+        let bytes = fs::read(file)?;
+        let keys = markits::image_metadata::find_markits_metadata_keys(&bytes)?;
+        if !keys.is_empty() {
+            dirty.push(DirtyFileReport {
+                path: file.display().to_string(),
+                keys,
+            });
+        }
+    }
+
+    let clean = dirty.is_empty();
+    let report = CheckCleanReport {
+        clean,
+        scanned: files.len(),
+        dirty_count: dirty.len(),
+        dirty,
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if clean {
+        println!(
+            "OK: all {} scanned image(s) are free of MarkIts editing metadata.",
+            report.scanned
+        );
+    } else {
+        eprintln!(
+            "FAIL: {} of {} scanned image(s) still contain MarkIts editing metadata:",
+            report.dirty_count, report.scanned
+        );
+        for item in &report.dirty {
+            eprintln!("  {} [{}]", item.path, item.keys.join(", "));
+        }
+    }
+    Ok(clean)
+}

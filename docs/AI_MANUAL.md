@@ -2,6 +2,16 @@
 
 For agents that can view images and run local commands. MarkIts draws annotations at pixel coordinates or resolved UI targets supplied in JSON or extracted from image UIMap metadata.
 
+> **IMPORTANT — Never ship MarkIts editing metadata in final deliverables / releases**
+> Editable images created with `--editing-metadata`, `--detect-ui`, `capture-run`, or `record` can embed `markits:*` metadata containing **uncropped/unmosaicked original pixels**, **UIMap text from surrounding UI controls**, **local working directories/arguments**, and **embedded launch/operation recipes**.
+> - **While authoring/iterating**: keep editable source images (`--editing-metadata`) in your working directory (e.g. `docs/assets/`) so screenshots remain re-editable.
+> - **Before publishing, committing release artifacts, or handing off final deliverables**: ALWAYS strip editing metadata and verify the output directory is clean:
+>   ```sh
+>   markits sanitize <source_or_dist_dir> --out <release_dir>   # or --in-place on the build output
+>   markits check-clean <release_dir>                           # must exit 0 before release
+>   ```
+> Never deliver or publish images that fail `markits check-clean`.
+
 ## Screen Capture & Image Workflow
 
 ### Remove MarkIts edit metadata (`markits strip-metadata`)
@@ -169,6 +179,38 @@ Without this flag, annotate/render retain their existing UIMap behavior but do
 not save an editable annotation scene. `export` flattens and removes all MarkIts
 metadata by default; add the flag to retain existing metadata during conversion.
 It does not invent editing data for a flattened image.
+
+### Release sanitization & CI verification (`sanitize` / `check-clean`)
+
+> **WARNING**: Do **not** include images containing `markits:*` metadata in final published manuals, release packages, or public websites. Keep editable screenshots (`--editing-metadata`) in your authoring directory (e.g. `docs/assets/`) so you can always reopen and re-edit them, and strip all `markits:*` metadata automatically at release/build time:
+
+```sh
+# 1. Mirror a directory into a release folder, stripping MarkIts editing metadata losslessly
+markits sanitize docs/assets --out dist/assets
+
+# Or strip in-place inside a build output directory (preview first with --dry-run)
+markits sanitize dist/assets --in-place --dry-run
+markits sanitize dist/assets --in-place
+
+# 2. Verify no MarkIts editing metadata remains (exits 0 if clean, 1 if any file still has markits:* data)
+markits check-clean dist/assets
+markits check-clean dist/assets --json
+```
+
+Recommended CI / build-pipeline integration (so authors never need to strip metadata manually):
+
+```yaml
+# Example GitHub Actions step before deploying docs/site
+- name: Sanitize and verify release images
+  run: |
+    markits sanitize site/assets --in-place
+    markits check-clean site/assets
+```
+
+```sh
+# Example git pre-push hook for a public assets folder
+markits check-clean public/images || exit 1
+```
 
 ### Desktop capture history
 
