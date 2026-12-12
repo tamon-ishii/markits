@@ -17,6 +17,11 @@
           <button id="tab-home" class="nav-tab active">🏠 ホーム</button>
           <button id="tab-editor" class="nav-tab">✏️ エディタ</button>
         </nav>
+        <div id="editor-history-actions" class="editor-history-actions" style="display: none;">
+          <div class="divider-v"></div>
+          <button id="btn-undo" class="btn btn-icon" title="元に戻す (Ctrl+Z)">↩</button>
+          <button id="btn-redo" class="btn btn-icon" title="やり直す (Ctrl+Y)">↪</button>
+        </div>
       </div>
 
       <div class="action-bar">
@@ -39,9 +44,6 @@
             <button id="btn-zoom-in" class="btn btn-icon btn-sm" title="拡大 (Ctrl + WheelUp)">+</button>
             <button id="btn-zoom-fit" class="btn btn-sm" title="全体を表示">⊡</button>
           </div>
-          <div class="divider-v"></div>
-          <button id="btn-undo" class="btn btn-icon" title="元に戻す (Ctrl+Z)">↩</button>
-          <button id="btn-redo" class="btn btn-icon" title="やり直す (Ctrl+Y)">↪</button>
           <div class="divider-v"></div>
           <button id="btn-copy-marks" class="btn btn-icon" title="マークをコピー (Ctrl+C)" aria-label="マークをコピー">⧉</button>
           <button id="btn-paste-marks" class="btn btn-icon" title="マークを貼り付け (Ctrl+V)" aria-label="マークを貼り付け">▣</button>
@@ -130,6 +132,9 @@
           <button class="tool-btn" data-type="callout" title="引出線付きコールアウト">
             💬 コールアウト
           </button>
+          <button class="tool-btn" data-type="step-callout" title="番号バッジ＋説明吹き出し＋対象枠を1つで配置">
+            ❶💬 番号吹き出し
+          </button>
           <button class="tool-btn" data-type="text" title="自由配置テキスト（枠なし・見出し・マーカー・付箋・タグ・スタンプ等）">
             🅃 テキスト
           </button>
@@ -146,6 +151,22 @@
           <button class="tool-btn" data-type="mosaic" title="選択範囲にモザイクをかける">▦ モザイク</button>
           <button class="tool-btn" data-type="spotlight" title="スポットライト (注目領域暗転)">
             🔦 スポットライト
+          </button>
+          <div class="tool-group-label">マニュアル補助</div>
+          <button class="tool-btn" data-type="magnifier" title="細かいUI部分を拡大表示する虫眼鏡レンズ">
+            🔍 拡大鏡
+          </button>
+          <button class="tool-btn" data-type="keycap" title="キーボードショートカット（Ctrl+S 等）">
+            ⌨️ キー
+          </button>
+          <button class="tool-btn" data-type="action-icon" title="クリック・右クリック・ドラッグ・スクロール操作アイコン">
+            🖱️ 操作アイコン
+          </button>
+          <button class="tool-btn" data-type="status" title="OK / NG / 注意 / ヒント の状態スタンプ">
+            ✅ OK/NGスタンプ
+          </button>
+          <button class="tool-btn" data-type="dimension" title="2点間のピクセル距離や余白を測る寸法ガイド">
+            📏 寸法ガイド
           </button>
         </div>
       </aside>

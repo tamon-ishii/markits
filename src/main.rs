@@ -322,15 +322,19 @@ fn apply_cli_mark_skin_args(
     if let Some(s) = skin {
         if matches!(mark, "arrow" | "bezier-arrow") {
             anno_obj.insert("arrow_skin".to_string(), serde_json::Value::String(s));
+        } else if mark == "magnifier" {
+            anno_obj.insert("shape".to_string(), serde_json::Value::String(s));
+        } else if mark == "action-icon" {
+            anno_obj.insert("action".to_string(), serde_json::Value::String(s));
         } else if matches!(
             mark,
-            "rect" | "rounded-rect" | "circle" | "callout" | "label" | "text" | "badge" | "mosaic" | "spotlight"
+            "rect" | "rounded-rect" | "circle" | "callout" | "step-callout" | "label" | "text" | "badge" | "keycap" | "status" | "dimension" | "mosaic" | "spotlight"
         ) {
             anno_obj.insert("skin".to_string(), serde_json::Value::String(s));
         }
     }
     if let Some(ts) = target_skin {
-        if matches!(mark, "callout" | "badge") {
+        if matches!(mark, "callout" | "step-callout" | "badge") {
             anno_obj.insert("target_skin".to_string(), serde_json::Value::String(ts));
         }
     }
@@ -605,7 +609,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
             let mut anno_obj = serde_json::Map::new();
             anno_obj.insert("type".to_string(), serde_json::Value::String(mark.clone()));
-            if mark == "text" && target_val.as_array().is_some_and(|a| a.len() == 2) {
+            if matches!(mark.as_str(), "text" | "keycap" | "action-icon" | "status") && target_val.as_array().is_some_and(|a| a.len() == 2) {
                 anno_obj.insert("at".to_string(), target_val);
             } else {
                 anno_obj.insert("target".to_string(), target_val);
@@ -614,20 +618,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             apply_cli_mark_skin_args(&mut anno_obj, &mark, skin, target_skin, align);
             if matches!(
                 mark.as_str(),
-                "arrow" | "label" | "callout" | "badge" | "pin" | "step-arrow" | "bezier-arrow"
+                "arrow" | "label" | "callout" | "step-callout" | "badge" | "pin" | "step-arrow" | "bezier-arrow"
             ) {
                 anno_obj.insert("position".to_string(), serde_json::Value::String(position));
             }
             if let Some(t) = text {
                 if !matches!(
                     mark.as_str(),
-                    "rect" | "rounded-rect" | "spotlight" | "circle"
+                    "rect" | "rounded-rect" | "spotlight" | "circle" | "magnifier"
                 ) {
                     anno_obj.insert("text".to_string(), serde_json::Value::String(t));
                 }
             }
             if let Some(value) = step {
-                if matches!(mark.as_str(), "badge" | "step-arrow") {
+                if matches!(mark.as_str(), "badge" | "step-arrow" | "step-callout") {
                     anno_obj.insert("step".to_string(), serde_json::json!(value));
                 }
             }
@@ -1129,7 +1133,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "text": ["plain", "heading", "marker", "underline", "box", "sketch-box", "pill", "tag", "ribbon", "sticky", "outlined", "cyber", "stamp", "sticker", "neon"],
                     "badge": ["classic", "sketch", "ring", "square", "hexagon", "diamond", "ribbon", "double-ring"],
                     "mosaic": ["pixel", "blur", "solid", "frosted", "hatched", "dots"],
-                    "spotlight": ["classic", "glow", "dashed-frame", "bracket-frame", "vignette", "warm"]
+                    "spotlight": ["classic", "glow", "dashed-frame", "bracket-frame", "vignette", "warm"],
+                    "magnifier": ["circle", "rounded-rect"],
+                    "keycap": ["classic", "dark", "sketch", "flat", "cyber"],
+                    "action-icon": ["left-click", "right-click", "double-click", "drag", "scroll"],
+                    "status_kind": ["ok", "ng", "warning", "tip"],
+                    "status": ["badge", "stamp", "pill", "minimal"],
+                    "dimension": ["classic", "dashed", "blueprint"]
                 }
             });
             if json {

@@ -17,12 +17,18 @@ import {
 } from '../src/tool-defaults.ts';
 import { renderAnnotationThumbnailSvg } from '../src/mark-thumbnails.ts';
 
-test('all 10 theme presets define defaults for all 10 drawable tools', () => {
+test('all 10 theme presets define defaults for all 16 drawable tools', () => {
   assert.equal(THEME_PRESETS.length, 10);
   assert.equal(THEME_IDS.length, 10);
   const tools = Object.keys(DRAWABLE_TOOL_LABELS);
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 16);
   assert.equal(isDrawableTool('text'), true);
+  assert.equal(isDrawableTool('step-callout'), true);
+  assert.equal(isDrawableTool('magnifier'), true);
+  assert.equal(isDrawableTool('keycap'), true);
+  assert.equal(isDrawableTool('action-icon'), true);
+  assert.equal(isDrawableTool('status'), true);
+  assert.equal(isDrawableTool('dimension'), true);
 
   for (const preset of THEME_PRESETS) {
     assert.equal(preset.swatches.length, 4);

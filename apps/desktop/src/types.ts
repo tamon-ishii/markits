@@ -76,6 +76,13 @@ export type MosaicSkin = 'pixel' | 'blur' | 'solid' | 'frosted' | 'hatched' | 'd
 
 export type SpotlightSkin = 'classic' | 'glow' | 'dashed-frame' | 'bracket-frame' | 'vignette' | 'warm';
 
+export type MagnifierShape = 'circle' | 'rounded-rect';
+export type KeycapSkin = 'classic' | 'dark' | 'sketch' | 'flat' | 'cyber';
+export type GestureAction = 'left-click' | 'right-click' | 'double-click' | 'drag' | 'scroll';
+export type StatusKind = 'ok' | 'ng' | 'warning' | 'tip';
+export type StatusSkin = 'badge' | 'stamp' | 'pill' | 'minimal';
+export type DimensionSkin = 'classic' | 'dashed' | 'blueprint';
+
 export interface Canvas {
   width: number;
   height: number;
@@ -286,11 +293,88 @@ export interface MosaicAnnotation extends BaseAnnotation {
   block_size?: number;
 }
 
+export interface StepCalloutAnnotation extends BaseAnnotation {
+  type: 'step-callout';
+  skin?: CalloutSkin;
+  badge_skin?: BadgeSkin;
+  target_box?: boolean;
+  target_skin?: ShapeSkin;
+  target: [number, number, number, number];
+  step?: number | string;
+  text: string;
+  position?: PositionHint;
+  box?: boolean;
+  outline?: boolean;
+  font_family?: string;
+  font_size?: number;
+}
+
+export interface MagnifierAnnotation extends BaseAnnotation {
+  type: 'magnifier';
+  target: [number, number, number, number];
+  at?: [number, number];
+  zoom?: number;
+  radius?: number;
+  shape?: MagnifierShape;
+}
+
+export interface KeycapAnnotation extends BaseAnnotation {
+  type: 'keycap';
+  target?: [number, number, number, number];
+  at?: [number, number];
+  keys?: string[];
+  text?: string;
+  skin?: KeycapSkin;
+  font_family?: string;
+  font_size?: number;
+}
+
+export interface ActionIconAnnotation extends BaseAnnotation {
+  type: 'action-icon';
+  target?: [number, number, number, number];
+  at?: [number, number];
+  end?: [number, number];
+  action?: GestureAction;
+  text?: string;
+  size?: number;
+  font_family?: string;
+  font_size?: number;
+}
+
+export interface StatusAnnotation extends BaseAnnotation {
+  type: 'status';
+  target?: [number, number, number, number];
+  at?: [number, number];
+  kind?: StatusKind;
+  skin?: StatusSkin;
+  text?: string;
+  size?: number;
+  font_family?: string;
+  font_size?: number;
+}
+
+export interface DimensionAnnotation extends BaseAnnotation {
+  type: 'dimension';
+  target?: [number, number, number, number];
+  start?: [number, number];
+  end?: [number, number];
+  skin?: DimensionSkin;
+  text?: string;
+  font_family?: string;
+  font_size?: number;
+}
+
 export type Annotation =
   | MosaicAnnotation
   | ArrowAnnotation
   | BezierArrowAnnotation
   | CalloutAnnotation
+  | StepCalloutAnnotation
+  | MagnifierAnnotation
+  | KeycapAnnotation
+  | ActionIconAnnotation
+  | StatusAnnotation
+  | DimensionAnnotation
   | PinAnnotation
   | BadgeAnnotation
   | StepArrowAnnotation

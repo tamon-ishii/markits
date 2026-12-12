@@ -9,7 +9,13 @@ export type MarkSkinPreviewKind =
   | 'text'
   | 'badge'
   | 'mosaic'
-  | 'spotlight';
+  | 'spotlight'
+  | 'magnifier'
+  | 'keycap'
+  | 'action-icon'
+  | 'status-kind'
+  | 'status-skin'
+  | 'dimension';
 
 export interface ArrowSkinOption {
   id: ArrowSkin;
@@ -340,6 +346,90 @@ export function renderMarkSkinPreviewSvg(
         inner = '<rect x="10" y="3" width="60" height="24" rx="3" fill="#0f172a"/><rect x="26" y="8" width="28" height="14" rx="2" fill="#f8fafc" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/>';
         break;
     }
+  } else if (kind === 'magnifier') {
+    if (skin === 'rounded-rect') {
+      inner = '<rect x="10" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><line x1="24" y1="15" x2="40" y2="15" stroke="currentColor" stroke-width="2"/><rect x="40" y="4" width="26" height="22" rx="6" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="2.5"/>';
+    } else {
+      inner = '<rect x="10" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><line x1="24" y1="15" x2="42" y2="15" stroke="currentColor" stroke-width="2"/><circle cx="54" cy="15" r="11" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="2.5"/>';
+    }
+  } else if (kind === 'keycap') {
+    switch (skin) {
+      case 'dark':
+        inner = '<rect x="12" y="7" width="24" height="18" rx="4" fill="#020617"/><rect x="12" y="5" width="24" height="18" rx="4" fill="#1e293b" stroke="#475569" stroke-width="1.4"/><text x="24" y="14.5" fill="#f8fafc" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">Ctrl</text><text x="41" y="14.5" fill="currentColor" font-size="10" font-weight="800" text-anchor="middle" dominant-baseline="central">+</text><rect x="46" y="7" width="20" height="18" rx="4" fill="#020617"/><rect x="46" y="5" width="20" height="18" rx="4" fill="#1e293b" stroke="#475569" stroke-width="1.4"/><text x="56" y="14.5" fill="#f8fafc" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">S</text>';
+        break;
+      case 'sketch':
+        inner = '<rect x="14" y="6" width="24" height="18" rx="4" fill="#fffdf7" stroke="currentColor" stroke-width="2"/><text x="26" y="15.5" fill="currentColor" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">Ctrl</text><rect x="46" y="6" width="20" height="18" rx="4" fill="#fffdf7" stroke="currentColor" stroke-width="2"/><text x="56" y="15.5" fill="currentColor" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">S</text>';
+        break;
+      case 'flat':
+        inner = '<rect x="14" y="6" width="24" height="18" rx="4" fill="currentColor"/><text x="26" y="15.5" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">Ctrl</text><rect x="46" y="6" width="20" height="18" rx="4" fill="currentColor"/><text x="56" y="15.5" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">S</text>';
+        break;
+      case 'cyber':
+        inner = '<rect x="14" y="6" width="24" height="18" rx="3" fill="#0f172a" stroke="currentColor" stroke-width="1.8"/><text x="26" y="15.5" fill="currentColor" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">Ctrl</text><rect x="46" y="6" width="20" height="18" rx="3" fill="#0f172a" stroke="currentColor" stroke-width="1.8"/><text x="56" y="15.5" fill="currentColor" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">S</text>';
+        break;
+      default:
+        inner = '<rect x="12" y="7" width="24" height="18" rx="4" fill="#cbd5e1"/><rect x="12" y="5" width="24" height="18" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/><text x="24" y="14.5" fill="#0f172a" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">Ctrl</text><text x="41" y="14.5" fill="currentColor" font-size="10" font-weight="800" text-anchor="middle" dominant-baseline="central">+</text><rect x="46" y="7" width="20" height="18" rx="4" fill="#cbd5e1"/><rect x="46" y="5" width="20" height="18" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/><text x="56" y="14.5" fill="#0f172a" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">S</text>';
+        break;
+    }
+  } else if (kind === 'action-icon') {
+    switch (skin) {
+      case 'right-click':
+        inner = '<rect x="31" y="4" width="18" height="22" rx="8" fill="#f8fafc" stroke="#334155" stroke-width="1.6"/><path d="M 40 4 H 44 Q 49 4 49 9 V 13 H 40 Z" fill="currentColor"/><line x1="31" y1="13" x2="49" y2="13" stroke="#334155" stroke-width="1.2"/><line x1="40" y1="4" x2="40" y2="13" stroke="#334155" stroke-width="1.2"/>';
+        break;
+      case 'double-click':
+        inner = '<rect x="27" y="4" width="18" height="22" rx="8" fill="#f8fafc" stroke="#334155" stroke-width="1.6"/><path d="M 36 4 H 32 Q 27 4 27 9 V 13 H 36 Z" fill="currentColor"/><circle cx="51" cy="9" r="7" fill="currentColor"/><text x="51" y="9.5" fill="#ffffff" font-size="8" font-weight="800" text-anchor="middle" dominant-baseline="central">×2</text>';
+        break;
+      case 'drag':
+        inner = '<line x1="18" y1="15" x2="58" y2="15" stroke="currentColor" stroke-width="2.5" stroke-dasharray="4 3"/><path d="M 52 10 L 63 15 L 52 20 Z" fill="currentColor"/><circle cx="18" cy="15" r="7" fill="currentColor"/>';
+        break;
+      case 'scroll':
+        inner = '<rect x="29" y="4" width="18" height="22" rx="8" fill="#f8fafc" stroke="#334155" stroke-width="1.6"/><rect x="36" y="7" width="4" height="7" rx="2" fill="currentColor"/><path d="M 52 11 L 55 7 L 58 11 M 52 19 L 55 23 L 58 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>';
+        break;
+      default:
+        inner = '<rect x="31" y="4" width="18" height="22" rx="8" fill="#f8fafc" stroke="#334155" stroke-width="1.6"/><path d="M 40 4 H 36 Q 31 4 31 9 V 13 H 40 Z" fill="currentColor"/><line x1="31" y1="13" x2="49" y2="13" stroke="#334155" stroke-width="1.2"/><line x1="40" y1="4" x2="40" y2="13" stroke="#334155" stroke-width="1.2"/>';
+        break;
+    }
+  } else if (kind === 'status-kind') {
+    switch (skin) {
+      case 'ng':
+        inner = '<circle cx="40" cy="15" r="11" fill="#dc2626"/><path d="M 35 10 L 45 20 M 45 10 L 35 20" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>';
+        break;
+      case 'warning':
+        inner = '<circle cx="40" cy="15" r="11" fill="#d97706"/><line x1="40" y1="9" x2="40" y2="16" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/><circle cx="40" cy="20" r="1.6" fill="#ffffff"/>';
+        break;
+      case 'tip':
+        inner = '<circle cx="40" cy="15" r="11" fill="#0284c7"/><circle cx="40" cy="13" r="4" fill="none" stroke="#ffffff" stroke-width="2.2"/><line x1="37.5" y1="20" x2="42.5" y2="20" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>';
+        break;
+      default:
+        inner = '<circle cx="40" cy="15" r="11" fill="#16a34a"/><path d="M 34 15.5 L 38.5 20 L 46 11" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+        break;
+    }
+  } else if (kind === 'status-skin') {
+    switch (skin) {
+      case 'stamp':
+        inner = '<g transform="rotate(-5 40 15)"><rect x="14" y="6" width="52" height="18" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" stroke-dasharray="6 2 3 2"/><text x="40" y="15.5" fill="#16a34a" font-size="10" font-weight="800" text-anchor="middle" dominant-baseline="central">✓ OK</text></g>';
+        break;
+      case 'pill':
+        inner = '<rect x="14" y="6" width="52" height="18" rx="9" fill="#16a34a"/><text x="40" y="15.5" fill="#ffffff" font-size="10" font-weight="800" text-anchor="middle" dominant-baseline="central">✓ OK</text>';
+        break;
+      case 'minimal':
+        inner = '<circle cx="24" cy="15" r="8" fill="#ffffff" stroke="#16a34a" stroke-width="2"/><path d="M 20 15.5 L 23 18.5 L 28 12.5" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/><text x="46" y="15.5" fill="#16a34a" font-size="11" font-weight="800" text-anchor="middle" dominant-baseline="central">OK</text>';
+        break;
+      default:
+        inner = '<circle cx="40" cy="15" r="11" fill="#16a34a" stroke="#ffffff" stroke-width="1.6"/><path d="M 34 15.5 L 38.5 20 L 46 11" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>';
+        break;
+    }
+  } else if (kind === 'dimension') {
+    switch (skin) {
+      case 'dashed':
+        inner = '<line x1="10" y1="8" x2="10" y2="22" stroke="currentColor" stroke-width="2"/><line x1="70" y1="8" x2="70" y2="22" stroke="currentColor" stroke-width="2"/><line x1="10" y1="15" x2="70" y2="15" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/><text x="40" y="10" fill="currentColor" font-size="9" font-weight="700" text-anchor="middle">120px</text>';
+        break;
+      case 'blueprint':
+        inner = '<line x1="10" y1="8" x2="10" y2="22" stroke="currentColor" stroke-width="2"/><line x1="70" y1="8" x2="70" y2="22" stroke="currentColor" stroke-width="2"/><line x1="10" y1="15" x2="70" y2="15" stroke="currentColor" stroke-width="2"/><rect x="24" y="8" width="32" height="14" rx="2" fill="#0f172a" stroke="currentColor" stroke-width="1.3"/><text x="40" y="15.5" fill="currentColor" font-size="8.5" font-weight="700" text-anchor="middle" dominant-baseline="central">120px</text>';
+        break;
+      default:
+        inner = '<line x1="10" y1="8" x2="10" y2="22" stroke="currentColor" stroke-width="2"/><line x1="70" y1="8" x2="70" y2="22" stroke="currentColor" stroke-width="2"/><line x1="10" y1="15" x2="70" y2="15" stroke="currentColor" stroke-width="2"/><rect x="24" y="8" width="32" height="14" rx="3" fill="currentColor"/><text x="40" y="15.5" fill="#ffffff" font-size="8.5" font-weight="700" text-anchor="middle" dominant-baseline="central">120px</text>';
+        break;
+    }
   }
 
   return `<svg viewBox="0 0 80 30" aria-hidden="true">${inner}</svg>`;
@@ -409,6 +499,32 @@ export function renderAnnotationThumbnailSvg(
 
   if (annotation.type === 'callout') {
     return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><path d="M 5 5 H 35 V 17 H 18 L 11 23 V 17 H 5 Z" fill="${color}" fill-opacity="0.18" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/><line x1="10" y1="11" x2="29" y2="11" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`;
+  }
+
+  if (annotation.type === 'step-callout') {
+    const step = escapeText(String(annotation.step ?? 1).slice(0, 2));
+    return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><rect x="8" y="4" width="28" height="16" rx="4" fill="${color}" fill-opacity="0.18" stroke="${color}" stroke-width="2"/><circle cx="11" cy="12" r="7" fill="${color}"/><text x="11" y="12.5" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">${step}</text><line x1="21" y1="12" x2="32" y2="12" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`;
+  }
+
+  if (annotation.type === 'magnifier') {
+    return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><circle cx="18" cy="12" r="8" fill="${color}" fill-opacity="0.16" stroke="${color}" stroke-width="2.4"/><line x1="24" y1="17" x2="32" y2="23" stroke="${color}" stroke-width="3" stroke-linecap="round"/></svg>`;
+  }
+
+  if (annotation.type === 'keycap') {
+    return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><rect x="4" y="6" width="32" height="15" rx="4" fill="#f8fafc" stroke="${color}" stroke-width="2"/><text x="20" y="14" fill="#0f172a" font-size="9" font-weight="700" text-anchor="middle" dominant-baseline="central">Ctrl</text></svg>`;
+  }
+
+  if (annotation.type === 'action-icon') {
+    return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><rect x="13" y="3" width="14" height="20" rx="6" fill="#f8fafc" stroke="${color}" stroke-width="2"/><path d="M 20 3 H 17 Q 13 3 13 7 V 11 H 20 Z" fill="${color}"/></svg>`;
+  }
+
+  if (annotation.type === 'status') {
+    const c = annotation.kind === 'ng' ? '#dc2626' : annotation.kind === 'warning' ? '#d97706' : annotation.kind === 'tip' ? '#0284c7' : '#16a34a';
+    return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><circle cx="20" cy="13" r="9.5" fill="${c}"/><path d="M 15.5 13.5 L 18.8 16.8 L 25 10" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  if (annotation.type === 'dimension') {
+    return `<svg class="layer-thumb-svg" viewBox="0 0 40 26" aria-hidden="true"><line x1="5" y1="7" x2="5" y2="19" stroke="${color}" stroke-width="2.2"/><line x1="35" y1="7" x2="35" y2="19" stroke="${color}" stroke-width="2.2"/><line x1="5" y1="13" x2="35" y2="13" stroke="${color}" stroke-width="2.2"/></svg>`;
   }
 
   if (annotation.type === 'label') {

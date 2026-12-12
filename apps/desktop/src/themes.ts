@@ -2,11 +2,17 @@ import type {
   Annotation,
   BadgeSkin,
   CalloutSkin,
+  DimensionSkin,
+  GestureAction,
+  KeycapSkin,
   LabelSkin,
+  MagnifierShape,
   MosaicSkin,
   SemanticStyle,
   ShapeSkin,
   SpotlightSkin,
+  StatusKind,
+  StatusSkin,
   TextAlign,
   TextSkin,
   ThemeId,
@@ -105,6 +111,47 @@ export const SPOTLIGHT_SKIN_OPTIONS: readonly SkinOption<SpotlightSkin>[] = [
   { id: 'warm', label: '暖色暗転' },
 ];
 
+export const MAGNIFIER_SHAPE_OPTIONS: readonly SkinOption<MagnifierShape>[] = [
+  { id: 'circle', label: '丸レンズ' },
+  { id: 'rounded-rect', label: '角丸レンズ' },
+];
+
+export const KEYCAP_SKIN_OPTIONS: readonly SkinOption<KeycapSkin>[] = [
+  { id: 'classic', label: 'ライト立体' },
+  { id: 'dark', label: 'ダーク立体' },
+  { id: 'sketch', label: '手描き風' },
+  { id: 'flat', label: 'フラット' },
+  { id: 'cyber', label: 'サイバー' },
+];
+
+export const GESTURE_ACTION_OPTIONS: readonly SkinOption<GestureAction>[] = [
+  { id: 'left-click', label: '左クリック' },
+  { id: 'right-click', label: '右クリック' },
+  { id: 'double-click', label: 'ダブルクリック' },
+  { id: 'drag', label: 'ドラッグ' },
+  { id: 'scroll', label: 'スクロール' },
+];
+
+export const STATUS_KIND_OPTIONS: readonly SkinOption<StatusKind>[] = [
+  { id: 'ok', label: 'OK (推奨)' },
+  { id: 'ng', label: 'NG (禁止)' },
+  { id: 'warning', label: '注意' },
+  { id: 'tip', label: 'ヒント' },
+];
+
+export const STATUS_SKIN_OPTIONS: readonly SkinOption<StatusSkin>[] = [
+  { id: 'badge', label: 'バッジ' },
+  { id: 'stamp', label: 'スタンプ' },
+  { id: 'pill', label: 'ピル' },
+  { id: 'minimal', label: 'ミニマル' },
+];
+
+export const DIMENSION_SKIN_OPTIONS: readonly SkinOption<DimensionSkin>[] = [
+  { id: 'classic', label: '標準' },
+  { id: 'dashed', label: '破線ガイド' },
+  { id: 'blueprint', label: '設計図' },
+];
+
 export interface ThemePreset {
   id: ThemeId;
   label: string;
@@ -152,6 +199,51 @@ const STANDARD_DEFAULTS: Record<DrawableTool, ToolStyleDefaults> = {
     outline: false,
     outline_color: '#ffffff',
     outline_width: 2,
+  },
+  'step-callout': {
+    style: 'step',
+    skin: 'classic',
+    badge_skin: 'classic',
+    target_box: true,
+    target_skin: 'classic',
+    shadow: true,
+    outline: false,
+    outline_color: '#ffffff',
+    outline_width: 2,
+  },
+  magnifier: {
+    style: 'primary',
+    shape: 'circle',
+    zoom: 2.2,
+    radius: 60,
+    shadow: true,
+    outline: true,
+    outline_color: '#ffffff',
+    outline_width: 2.5,
+  },
+  keycap: {
+    style: 'primary',
+    skin: 'classic',
+    font_size: 14,
+    shadow: true,
+  },
+  'action-icon': {
+    style: 'danger',
+    action: 'left-click',
+    size: 36,
+    shadow: true,
+  },
+  status: {
+    style: 'primary',
+    kind: 'ok',
+    skin: 'badge',
+    size: 32,
+    shadow: true,
+  },
+  dimension: {
+    style: 'info',
+    skin: 'classic',
+    shadow: false,
   },
   label: {
     style: 'info',
@@ -264,6 +356,8 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       arrow: { arrow_skin: 'sketch', shadow: false, stroke_width: 6 },
       'bezier-arrow': { arrow_skin: 'sketch', shadow: false, stroke_width: 6 },
       callout: { skin: 'sketch', target_skin: 'sketch', shadow: false },
+      'step-callout': { skin: 'sketch', badge_skin: 'sketch', target_skin: 'sketch', shadow: false },
+      keycap: { skin: 'sketch', shadow: false },
       label: { skin: 'sketch', shadow: false },
       text: { skin: 'underline', shadow: false, outline: false },
       badge: { skin: 'sketch', target_skin: 'sketch', shadow: false },
@@ -291,6 +385,8 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       arrow: { style: 'pink', arrow_skin: 'fat', stroke_width: 6, outline: true, outline_width: 2.5, shadow: true },
       'bezier-arrow': { style: 'pink', arrow_skin: 'bold', stroke_width: 6, outline: true, outline_width: 2.5, shadow: true },
       callout: { style: 'warning', skin: 'cloud', target_skin: 'classic', outline: true, shadow: true },
+      'step-callout': { style: 'pink', skin: 'cloud', badge_skin: 'classic', target_skin: 'classic', outline: true, shadow: true },
+      keycap: { style: 'pink', skin: 'flat', shadow: true },
       label: { style: 'pink', skin: 'pill', outline: true, outline_width: 2.5, shadow: true },
       text: { style: 'danger', skin: 'sticker', font_size: 24, outline: true, outline_width: 3, shadow: true },
       badge: { style: 'danger', skin: 'classic', target_skin: 'classic', outline: true, outline_width: 2.5, shadow: true },
@@ -318,6 +414,8 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       arrow: { style: 'primary', arrow_skin: 'classic', stroke_width: 6, arrowhead: 'open', shadow: false },
       'bezier-arrow': { style: 'primary', arrow_skin: 'classic', stroke_width: 6, arrowhead: 'open', shadow: false },
       callout: { style: 'primary', skin: 'minimal', target_box: false, target_skin: 'bracket', shadow: false },
+      'step-callout': { style: 'primary', skin: 'minimal', badge_skin: 'ring', target_skin: 'bracket', shadow: false },
+      keycap: { style: 'primary', skin: 'dark', shadow: false },
       label: { style: 'primary', skin: 'outlined', shadow: false },
       text: { style: 'primary', skin: 'plain', font_size: 18, shadow: false, outline: false },
       badge: { style: 'primary', skin: 'ring', target_skin: 'bracket', shadow: false },
@@ -399,6 +497,8 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       arrow: { style: 'primary', arrow_skin: 'double', stroke_width: 6, shadow: false },
       'bezier-arrow': { style: 'primary', arrow_skin: 'bold', stroke_width: 6, shadow: false },
       callout: { style: 'primary', skin: 'cyber', target_skin: 'neon', shadow: false },
+      'step-callout': { style: 'primary', skin: 'cyber', badge_skin: 'hexagon', target_skin: 'neon', shadow: false },
+      keycap: { style: 'primary', skin: 'cyber', shadow: false },
       label: { style: 'primary', skin: 'cyber', shadow: false },
       text: { style: 'primary', skin: 'neon', font_size: 22, shadow: false, outline: false },
       badge: { style: 'danger', skin: 'hexagon', target_skin: 'neon', shadow: false },
@@ -453,6 +553,7 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
       arrow: { style: 'primary', arrow_skin: 'elbow', stroke_width: 6, shadow: false },
       'bezier-arrow': { style: 'primary', arrow_skin: 'classic', line_style: 'dashed', stroke_width: 6, shadow: false },
       callout: { style: 'info', skin: 'cyber', target_skin: 'bracket', shadow: false },
+      dimension: { style: 'primary', skin: 'blueprint', shadow: false },
       label: { style: 'primary', skin: 'outlined', shadow: false },
       text: { style: 'primary', skin: 'heading', font_size: 18, shadow: false, outline: false },
       badge: { style: 'step', skin: 'square', target_skin: 'bracket', shadow: false },
@@ -587,6 +688,37 @@ export function applyThemeToAnnotation(
     next.target_skin = d.target_skin ?? 'classic';
     if (d.shadow !== undefined) next.shadow = d.shadow;
     if (d.outline !== undefined) next.outline = d.outline;
+  } else if (annotation.type === 'step-callout') {
+    const d = defaults['step-callout'];
+    if (d.style) next.style = d.style;
+    next.skin = d.skin ?? 'classic';
+    next.badge_skin = d.badge_skin ?? 'classic';
+    next.target_skin = d.target_skin ?? 'classic';
+    if (d.shadow !== undefined) next.shadow = d.shadow;
+    if (d.outline !== undefined) next.outline = d.outline;
+  } else if (annotation.type === 'magnifier') {
+    const d = defaults.magnifier;
+    if (d.style) next.style = d.style;
+    if (d.shape) next.shape = d.shape;
+    if (d.shadow !== undefined) next.shadow = d.shadow;
+  } else if (annotation.type === 'keycap') {
+    const d = defaults.keycap;
+    if (d.style) next.style = d.style;
+    if (d.skin) next.skin = d.skin;
+    if (d.shadow !== undefined) next.shadow = d.shadow;
+  } else if (annotation.type === 'action-icon') {
+    const d = defaults['action-icon'];
+    if (d.style) next.style = d.style;
+    if (d.shadow !== undefined) next.shadow = d.shadow;
+  } else if (annotation.type === 'status') {
+    const d = defaults.status;
+    if (d.skin) next.skin = d.skin;
+    if (d.shadow !== undefined) next.shadow = d.shadow;
+  } else if (annotation.type === 'dimension') {
+    const d = defaults.dimension;
+    if (d.style) next.style = d.style;
+    if (d.skin) next.skin = d.skin;
+    if (d.shadow !== undefined) next.shadow = d.shadow;
   } else if (annotation.type === 'label') {
     const d = defaults.label;
     if (d.style) next.style = d.style;

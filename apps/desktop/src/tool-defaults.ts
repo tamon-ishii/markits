@@ -2,7 +2,10 @@ import type {
   Annotation,
   ArrowSkin,
   ArrowTextPlacement,
+  GestureAction,
+  MagnifierShape,
   SemanticStyle,
+  StatusKind,
   TextAlign,
   ThemeId,
 } from './types';
@@ -12,18 +15,31 @@ export type DrawableTool =
   | 'arrow'
   | 'bezier-arrow'
   | 'callout'
+  | 'step-callout'
   | 'label'
   | 'text'
   | 'badge'
   | 'rect'
   | 'circle'
+  | 'magnifier'
+  | 'keycap'
+  | 'action-icon'
+  | 'status'
+  | 'dimension'
   | 'mosaic'
   | 'spotlight';
 
 export interface ToolStyleDefaults {
   style: SemanticStyle;
   skin?: string;
+  badge_skin?: string;
   target_skin?: string;
+  shape?: MagnifierShape;
+  zoom?: number;
+  radius?: number;
+  action?: GestureAction;
+  kind?: StatusKind;
+  size?: number;
   align?: TextAlign;
   font_size?: number;
   stroke_width?: number;
@@ -49,11 +65,17 @@ export const DRAWABLE_TOOL_LABELS: Record<DrawableTool, string> = {
   arrow: '矢印',
   'bezier-arrow': '曲線矢印',
   callout: 'コールアウト',
+  'step-callout': '番号吹き出し',
   label: 'ラベル',
   text: 'テキスト',
   badge: '番号バッジ',
   rect: '矩形',
   circle: '円形',
+  magnifier: '拡大鏡',
+  keycap: 'キー',
+  'action-icon': '操作アイコン',
+  status: 'OK/NGスタンプ',
+  dimension: '寸法ガイド',
   mosaic: 'モザイク',
   spotlight: 'スポットライト',
 };
@@ -166,6 +188,27 @@ export function applyToolDefaults<T extends Annotation>(annotation: T, defaults:
     if (defaults.skin) target.skin = defaults.skin;
     if (defaults.target_skin) target.target_skin = defaults.target_skin;
     if (defaults.target_box !== undefined) target.target_box = defaults.target_box;
+  } else if (annotation.type === 'step-callout') {
+    if (defaults.skin) target.skin = defaults.skin;
+    if (defaults.badge_skin) target.badge_skin = defaults.badge_skin;
+    if (defaults.target_skin) target.target_skin = defaults.target_skin;
+    if (defaults.target_box !== undefined) target.target_box = defaults.target_box;
+  } else if (annotation.type === 'magnifier') {
+    if (defaults.shape) target.shape = defaults.shape;
+    if (defaults.zoom !== undefined) target.zoom = defaults.zoom;
+    if (defaults.radius !== undefined) target.radius = defaults.radius;
+  } else if (annotation.type === 'keycap') {
+    if (defaults.skin) target.skin = defaults.skin;
+    if (defaults.font_size !== undefined) target.font_size = defaults.font_size;
+  } else if (annotation.type === 'action-icon') {
+    if (defaults.action) target.action = defaults.action;
+    if (defaults.size !== undefined) target.size = defaults.size;
+  } else if (annotation.type === 'status') {
+    if (defaults.kind) target.kind = defaults.kind;
+    if (defaults.skin) target.skin = defaults.skin;
+    if (defaults.size !== undefined) target.size = defaults.size;
+  } else if (annotation.type === 'dimension') {
+    if (defaults.skin) target.skin = defaults.skin;
   } else if (annotation.type === 'label') {
     if (defaults.skin) target.skin = defaults.skin;
     if (defaults.box !== undefined) target.box = defaults.box;

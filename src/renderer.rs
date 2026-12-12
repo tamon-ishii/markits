@@ -581,8 +581,38 @@ fn element_geometry(annotation: &ResolvedAnnotation) -> ([f64; 4], Option<Vec<[f
     match annotation {
         ResolvedAnnotation::Rect { rect: r, .. } | ResolvedAnnotation::RoundedRect { rect: r, .. } => (rect(r), None),
         ResolvedAnnotation::Label { box_rect, .. } | ResolvedAnnotation::Text { box_rect, .. } => (rect(box_rect), None),
-        ResolvedAnnotation::Callout { box_rect, arrow_start, arrow_end, .. } =>
+        ResolvedAnnotation::Callout { box_rect, arrow_start, arrow_end, .. }
+        | ResolvedAnnotation::StepCallout { box_rect, arrow_start, arrow_end, .. } =>
             (rect(box_rect), Some(vec![point(arrow_start), point(arrow_end)])),
+        ResolvedAnnotation::Magnifier { target, lens_center, radius, .. } => {
+            let left = target.x.min(lens_center.x - radius);
+            let top = target.y.min(lens_center.y - radius);
+            let right = target.right().max(lens_center.x + radius);
+            let bottom = target.bottom().max(lens_center.y + radius);
+            ([left, top, right - left, bottom - top], None)
+        }
+        ResolvedAnnotation::Keycap { box_rect, .. } => (rect(box_rect), None),
+        ResolvedAnnotation::ActionIcon { center, end, size, .. } => {
+            let half = size * 0.5 + 6.0;
+            let mut left = center.x - half;
+            let mut top = center.y - half;
+            let mut right = center.x + half;
+            let mut bottom = center.y + half;
+            if let Some(e) = end {
+                left = left.min(e.x - 8.0);
+                top = top.min(e.y - 8.0);
+                right = right.max(e.x + 8.0);
+                bottom = bottom.max(e.y + 8.0);
+            }
+            ([left, top, right - left, bottom - top], end.map(|e| vec![point(center), point(&e)]))
+        }
+        ResolvedAnnotation::Status { center, size, .. } => {
+            let half = size * 0.5 + 4.0;
+            ([center.x - half, center.y - half, half * 2.0, half * 2.0], None)
+        }
+        ResolvedAnnotation::Dimension { start, end, .. } => {
+            (line_bounds(&[*start, *end]), Some(vec![point(start), point(end)]))
+        }
         ResolvedAnnotation::Spotlight { target, .. } | ResolvedAnnotation::Mosaic { target, .. } => (rect(target), None),
         ResolvedAnnotation::Circle { cx, cy, rx, ry, .. } => ([cx-rx, cy-ry, 2.0*rx, 2.0*ry], None),
         ResolvedAnnotation::Badge { center, radius, .. } | ResolvedAnnotation::StepArrow { center, radius, .. } => {
@@ -834,7 +864,8 @@ impl SvgRenderer {
                         svg.push_str("  </g>\n");
                     }
                 }
-                ResolvedAnnotation::Callout { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, .. } => {
+                ResolvedAnnotation::Callout { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, .. }
+                | ResolvedAnnotation::StepCallout { target_box: Some(rect), target_skin, style, shadow, outline, outline_color, outline_width, .. } => {
                     let tokens = self.theme.tokens_for(*style);
                     if *target_skin == crate::model::ShapeSkin::Classic {
                         svg.push_str(&format!(
@@ -1070,6 +1101,116 @@ impl SvgRenderer {
                     svg.push_str(&skin_arrow_styled(&points, &tokens.stroke_color, sw, *arrow_skin, *line_style, *arrowhead, key, filter_attr, body_outline)
                         .unwrap_or_else(|| classic_arrow(&points, Some(*control), &tokens.stroke_color, sw, *line_style, *arrowhead, filter_attr, body_outline)));
                     svg.push_str("  </g>\n");
+                }
+                ResolvedAnnotation::StepCallout { skin, badge_skin, box_rect, badge_center, badge_radius, step_label, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let text_cx = box_rect.x + badge_radius * 2.0 + 4.0 + (box_rect.width - badge_radius * 2.0 - 4.0).max(20.0) * 0.5;
+                    let escaped = multiline_text(text, text_cx, *font_size);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_step_callout(
+                        annotation_index,
+                        box_rect,
+                        *badge_center,
+                        *badge_radius,
+                        &escape_xml(step_label),
+                        *arrow_start,
+                        *arrow_end,
+                        *skin,
+                        *badge_skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        self.theme.corner_radius,
+                        &tokens,
+                        key,
+                        *shadow,
+                        *boxed,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Magnifier { target, lens_center, radius, zoom, shape, style, shadow, outline, outline_color, outline_width } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    svg.push_str(&crate::skin_render::render_magnifier_svg(
+                        annotation_index,
+                        target,
+                        *lens_center,
+                        *radius,
+                        *zoom,
+                        *shape,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Keycap { box_rect, keys, skin, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_keycap(
+                        annotation_index,
+                        box_rect,
+                        keys,
+                        *skin,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::ActionIcon { center, end, action, text, size, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_action_icon(
+                        annotation_index,
+                        *center,
+                        *end,
+                        *action,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        key,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Status { center, kind, skin, text, size, font_family, font_size, shadow, .. } => {
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_status_mark(
+                        annotation_index,
+                        *center,
+                        *kind,
+                        *skin,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Dimension { start, end, skin, label, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_dimension_mark(
+                        annotation_index,
+                        *start,
+                        *end,
+                        *skin,
+                        label,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
                 }
                 _ => {}
             }
@@ -1323,6 +1464,116 @@ impl SvgRenderer {
                             ));
                         }
                     }
+                }
+                ResolvedAnnotation::StepCallout { skin, badge_skin, box_rect, badge_center, badge_radius, step_label, text, font_family, font_size, arrow_start, arrow_end, style, shadow, boxed, outline, outline_color, outline_width, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let text_cx = box_rect.x + badge_radius * 2.0 + 4.0 + (box_rect.width - badge_radius * 2.0 - 4.0).max(20.0) * 0.5;
+                    let escaped = multiline_text(text, text_cx, *font_size);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_step_callout(
+                        annotation_index,
+                        box_rect,
+                        *badge_center,
+                        *badge_radius,
+                        &escape_xml(step_label),
+                        *arrow_start,
+                        *arrow_end,
+                        *skin,
+                        *badge_skin,
+                        &escaped,
+                        &resolved_font_family,
+                        *font_size,
+                        self.theme.corner_radius,
+                        &tokens,
+                        key,
+                        *shadow,
+                        *boxed,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Magnifier { target, lens_center, radius, zoom, shape, style, shadow, outline, outline_color, outline_width } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    svg.push_str(&crate::skin_render::render_magnifier_svg(
+                        annotation_index,
+                        target,
+                        *lens_center,
+                        *radius,
+                        *zoom,
+                        *shape,
+                        &tokens,
+                        *shadow,
+                        *outline,
+                        outline_color,
+                        *outline_width,
+                    ));
+                }
+                ResolvedAnnotation::Keycap { box_rect, keys, skin, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_keycap(
+                        annotation_index,
+                        box_rect,
+                        keys,
+                        *skin,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::ActionIcon { center, end, action, text, size, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let key = style_key(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_action_icon(
+                        annotation_index,
+                        *center,
+                        *end,
+                        *action,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        key,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Status { center, kind, skin, text, size, font_family, font_size, shadow, .. } => {
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_status_mark(
+                        annotation_index,
+                        *center,
+                        *kind,
+                        *skin,
+                        text.as_deref(),
+                        *size,
+                        &resolved_font_family,
+                        *font_size,
+                        *shadow,
+                        escape_xml,
+                    ));
+                }
+                ResolvedAnnotation::Dimension { start, end, skin, label, font_family, font_size, style, shadow, .. } => {
+                    let tokens = self.theme.tokens_for(*style);
+                    let resolved_font_family = self.font_family(font_family.as_deref());
+                    svg.push_str(&crate::skin_render::render_dimension_mark(
+                        annotation_index,
+                        *start,
+                        *end,
+                        *skin,
+                        label,
+                        &resolved_font_family,
+                        *font_size,
+                        &tokens,
+                        *shadow,
+                        escape_xml,
+                    ));
                 }
                 _ => {}
             }
@@ -1854,5 +2105,24 @@ mod tests {
         }
         let cyber_svg = render_from_json(r#"{"canvas":{"width":400,"height":300},"theme":"cyber","annotations":[{"type":"rect","target":[20,20,100,60],"style":"primary"}]}"#).unwrap();
         assert!(cyber_svg.contains("#00f0ff"), "cyber theme primary color should be #00f0ff");
+
+        let manual_pack = render_from_json(r#"{
+            "canvas":{"width":600,"height":400},
+            "annotations":[
+                {"type":"step-callout","target":[40,40,100,40],"step":1,"text":"Click Save","skin":"speech","badge_skin":"hexagon","target_skin":"sketch"},
+                {"type":"magnifier","target":[200,100,40,40],"zoom":2.5,"radius":55,"shape":"circle"},
+                {"type":"keycap","at":[40,220],"keys":["Ctrl","Shift","S"],"skin":"classic"},
+                {"type":"action-icon","at":[300,260],"end":[420,260],"action":"drag","text":"Drop here"},
+                {"type":"status","at":[120,320],"kind":"ok","skin":"stamp","text":"推奨"},
+                {"type":"dimension","start":[240,340],"end":[480,340],"skin":"blueprint"}
+            ]
+        }"#).unwrap();
+        assert!(manual_pack.contains("Click Save"));
+        assert!(manual_pack.contains("data-magnifier-lens="));
+        assert!(manual_pack.contains("data-keycap-index="));
+        assert!(manual_pack.contains("data-action-icon-index="));
+        assert!(manual_pack.contains("data-status-index="));
+        assert!(manual_pack.contains("data-dimension-index="));
+        assert!(manual_pack.contains("240px"));
     }
 }

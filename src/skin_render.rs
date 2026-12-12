@@ -1097,3 +1097,599 @@ pub fn render_spotlight_skin(
     }
     out
 }
+
+pub fn render_step_callout(
+    annotation_index: usize,
+    box_rect: &TargetRect,
+    badge_center: Point,
+    badge_radius: f64,
+    step_label: &str,
+    arrow_start: Point,
+    arrow_end: Point,
+    skin: CalloutSkin,
+    badge_skin: BadgeSkin,
+    escaped_text: &str,
+    font_family: &str,
+    font_size: f64,
+    corner_radius: f64,
+    tokens: &StyleTokens,
+    style_key: &str,
+    shadow: bool,
+    boxed: bool,
+    outline: bool,
+    outline_color: &str,
+    outline_width: Option<f64>,
+) -> String {
+    let mut out = String::new();
+    // Render the callout shell with text shifted right of the badge
+    let shifted_text_rect = TargetRect::new(
+        box_rect.x + badge_radius * 2.0 + 4.0,
+        box_rect.y,
+        (box_rect.width - badge_radius * 2.0 - 4.0).max(20.0),
+        box_rect.height,
+    );
+    let callout_svg = render_callout_skin(
+        annotation_index,
+        box_rect,
+        arrow_start,
+        arrow_end,
+        skin,
+        "",
+        font_family,
+        font_size,
+        corner_radius,
+        tokens,
+        style_key,
+        shadow,
+        boxed,
+        outline,
+        outline_color,
+        outline_width,
+    );
+    out.push_str(&callout_svg);
+    // Determine readable text color matching the callout skin
+    let text_fill = match skin {
+        CalloutSkin::Sketch | CalloutSkin::Speech | CalloutSkin::Cloud | CalloutSkin::Minimal => tokens.stroke_color,
+        CalloutSkin::Sticky => "#1f2937",
+        CalloutSkin::Cyber => tokens.stroke_color,
+        _ => if boxed { tokens.text_color } else { tokens.stroke_color },
+    };
+    out.push_str(&format!(
+        "  <text x=\"{:.1}\" y=\"{:.1}\" fill=\"{text_fill}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"600\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped_text}</text>\n",
+        shifted_text_rect.center_x(),
+        shifted_text_rect.center_y()
+    ));
+    // Leading step badge with white border so it always stands out on the callout
+    out.push_str(&render_badge_skin(
+        annotation_index,
+        badge_center,
+        badge_radius,
+        badge_skin,
+        step_label,
+        font_family,
+        (font_size * 0.9).max(11.0),
+        tokens,
+        false,
+        true,
+        "#ffffff",
+        Some(2.0),
+    ));
+    out
+}
+
+pub fn render_magnifier_svg(
+    annotation_index: usize,
+    target: &TargetRect,
+    lens_center: Point,
+    radius: f64,
+    zoom: f64,
+    shape: crate::model::MagnifierShape,
+    tokens: &StyleTokens,
+    shadow: bool,
+    outline: bool,
+    outline_color: &str,
+    outline_width: Option<f64>,
+) -> String {
+    let filter_attr = if shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+    let tcx = target.center_x();
+    let tcy = target.center_y();
+    let dx = lens_center.x - tcx;
+    let dy = lens_center.y - tcy;
+    let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+    let ux = dx / dist;
+    let uy = dy / dist;
+    let line_end_x = lens_center.x - ux * radius;
+    let line_end_y = lens_center.y - uy * radius;
+    let line_start_x = tcx + ux * (target.width.min(target.height) * 0.45);
+    let line_start_y = tcy + uy * (target.width.min(target.height) * 0.45);
+    let ow = outline_width.unwrap_or(2.5);
+
+    let mut out = format!(
+        "  <g class=\"magnifier-mark\" data-magnifier-index=\"{annotation_index}\">\n"
+    );
+    // Target highlight rectangle
+    out.push_str(&format!(
+        "    <rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\" ry=\"3\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\" stroke-dasharray=\"4 3\"/>\n",
+        target.x, target.y, target.width, target.height, tokens.stroke_color
+    ));
+    // Leader line from target to lens rim
+    if dist > radius + 8.0 {
+        out.push_str(&format!(
+            "    <line x1=\"{line_start_x:.1}\" y1=\"{line_start_y:.1}\" x2=\"{line_end_x:.1}\" y2=\"{line_end_y:.1}\" stroke=\"{}\" stroke-width=\"2.5\" stroke-linecap=\"round\"/>\n",
+            tokens.stroke_color
+        ));
+    }
+    // Lens rim (interior stays transparent so raster magnified pixels show through)
+    let shape_str = match shape {
+        crate::model::MagnifierShape::Circle => "circle",
+        crate::model::MagnifierShape::RoundedRect => "rounded-rect",
+    };
+    out.push_str(&format!("    <g{filter_attr}>\n"));
+    match shape {
+        crate::model::MagnifierShape::Circle => {
+            if outline {
+                out.push_str(&format!(
+                    "      <circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"none\" stroke=\"{outline_color}\" stroke-width=\"{:.1}\"/>\n",
+                    lens_center.x, lens_center.y, radius, 4.0 + ow * 2.0
+                ));
+            }
+            out.push_str(&format!(
+                "      <circle data-magnifier-lens=\"{annotation_index}\" data-cx=\"{:.1}\" data-cy=\"{:.1}\" data-r=\"{:.1}\" data-zoom=\"{:.2}\" data-shape=\"{shape_str}\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"rgba(255,255,255,0.04)\" stroke=\"{}\" stroke-width=\"4\"/>\n",
+                lens_center.x, lens_center.y, radius, zoom,
+                lens_center.x, lens_center.y, radius, tokens.stroke_color
+            ));
+        }
+        crate::model::MagnifierShape::RoundedRect => {
+            let x = lens_center.x - radius;
+            let y = lens_center.y - radius;
+            let size = radius * 2.0;
+            let rx = (radius * 0.28).clamp(8.0, 20.0);
+            if outline {
+                out.push_str(&format!(
+                    "      <rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{size:.1}\" height=\"{size:.1}\" rx=\"{rx:.1}\" ry=\"{rx:.1}\" fill=\"none\" stroke=\"{outline_color}\" stroke-width=\"{:.1}\"/>\n",
+                    4.0 + ow * 2.0
+                ));
+            }
+            out.push_str(&format!(
+                "      <rect data-magnifier-lens=\"{annotation_index}\" data-cx=\"{:.1}\" data-cy=\"{:.1}\" data-r=\"{:.1}\" data-zoom=\"{:.2}\" data-shape=\"{shape_str}\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{size:.1}\" height=\"{size:.1}\" rx=\"{rx:.1}\" ry=\"{rx:.1}\" fill=\"rgba(255,255,255,0.04)\" stroke=\"{}\" stroke-width=\"4\"/>\n",
+                lens_center.x, lens_center.y, radius, zoom, tokens.stroke_color
+            ));
+        }
+    }
+    out.push_str("    </g>\n  </g>\n");
+    out
+}
+
+pub fn render_keycap(
+    annotation_index: usize,
+    box_rect: &TargetRect,
+    keys: &[String],
+    skin: crate::model::KeycapSkin,
+    font_family: &str,
+    font_size: f64,
+    tokens: &StyleTokens,
+    shadow: bool,
+    escape_fn: fn(&str) -> String,
+) -> String {
+    let filter_attr = if shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+    let key_h = (font_size * 1.9).clamp(24.0, 44.0);
+    let plus_w = font_size * 1.1;
+    let mut cursor_x = box_rect.x;
+    let y = box_rect.y;
+
+    let mut out = format!("  <g class=\"keycap-mark\"{filter_attr}>\n");
+    out.push_str(&format!(
+        "    <rect data-keycap-index=\"{annotation_index}\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"none\"/>\n",
+        box_rect.x, box_rect.y, box_rect.width, box_rect.height
+    ));
+
+    for (idx, key) in keys.iter().enumerate() {
+        let kw = (key.chars().count() as f64 * font_size * 0.65 + 18.0).max(key_h);
+        let escaped = escape_fn(key);
+        let cx = cursor_x + kw * 0.5;
+        let cy = y + key_h * 0.5;
+
+        match skin {
+            crate::model::KeycapSkin::Classic => {
+                out.push_str(&format!(
+                    "    <rect x=\"{cursor_x:.1}\" y=\"{:.1}\" width=\"{kw:.1}\" height=\"{key_h:.1}\" rx=\"6\" ry=\"6\" fill=\"#cbd5e1\" stroke=\"#94a3b8\" stroke-width=\"1.2\"/>\n",
+                    y + 3.0
+                ));
+                out.push_str(&format!(
+                    "    <rect x=\"{cursor_x:.1}\" y=\"{y:.1}\" width=\"{kw:.1}\" height=\"{key_h:.1}\" rx=\"6\" ry=\"6\" fill=\"#f8fafc\" stroke=\"#94a3b8\" stroke-width=\"1.5\"/>\n"
+                ));
+                out.push_str(&format!(
+                    "    <text x=\"{cx:.1}\" y=\"{cy:.1}\" fill=\"#0f172a\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n"
+                ));
+            }
+            crate::model::KeycapSkin::Dark => {
+                out.push_str(&format!(
+                    "    <rect x=\"{cursor_x:.1}\" y=\"{:.1}\" width=\"{kw:.1}\" height=\"{key_h:.1}\" rx=\"6\" ry=\"6\" fill=\"#020617\" stroke=\"#334155\" stroke-width=\"1.2\"/>\n",
+                    y + 3.0
+                ));
+                out.push_str(&format!(
+                    "    <rect x=\"{cursor_x:.1}\" y=\"{y:.1}\" width=\"{kw:.1}\" height=\"{key_h:.1}\" rx=\"6\" ry=\"6\" fill=\"#1e293b\" stroke=\"#475569\" stroke-width=\"1.5\"/>\n"
+                ));
+                out.push_str(&format!(
+                    "    <text x=\"{cx:.1}\" y=\"{cy:.1}\" fill=\"#f8fafc\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n"
+                ));
+            }
+            crate::model::KeycapSkin::Sketch => {
+                let kr = TargetRect::new(cursor_x, y, kw, key_h);
+                let p = sketch_rect_path(&kr, cursor_x * 0.17 + y * 0.23, 1.5);
+                out.push_str(&format!(
+                    "    <path d=\"{p} Z\" fill=\"#fffdf7\" stroke=\"{}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+                    tokens.stroke_color
+                ));
+                out.push_str(&format!(
+                    "    <text x=\"{cx:.1}\" y=\"{cy:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n",
+                    tokens.stroke_color
+                ));
+            }
+            crate::model::KeycapSkin::Flat => {
+                out.push_str(&format!(
+                    "    <rect x=\"{cursor_x:.1}\" y=\"{y:.1}\" width=\"{kw:.1}\" height=\"{key_h:.1}\" rx=\"5\" ry=\"5\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.8\"/>\n",
+                    tokens.fill_color, tokens.stroke_color
+                ));
+                out.push_str(&format!(
+                    "    <text x=\"{cx:.1}\" y=\"{cy:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n",
+                    tokens.text_color
+                ));
+            }
+            crate::model::KeycapSkin::Cyber => {
+                out.push_str(&format!(
+                    "    <rect x=\"{cursor_x:.1}\" y=\"{y:.1}\" width=\"{kw:.1}\" height=\"{key_h:.1}\" rx=\"4\" ry=\"4\" fill=\"#0f172a\" stroke=\"{}\" stroke-width=\"2\"/>\n",
+                    tokens.stroke_color
+                ));
+                out.push_str(&format!(
+                    "    <text x=\"{cx:.1}\" y=\"{cy:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n",
+                    tokens.stroke_color
+                ));
+            }
+        }
+
+        cursor_x += kw;
+        if idx + 1 < keys.len() {
+            let px = cursor_x + plus_w * 0.5;
+            out.push_str(&format!(
+                "    <text x=\"{px:.1}\" y=\"{cy:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"800\" text-anchor=\"middle\" dominant-baseline=\"central\" stroke=\"#ffffff\" stroke-width=\"2.5\" paint-order=\"stroke fill\">+</text>\n",
+                tokens.stroke_color
+            ));
+            cursor_x += plus_w;
+        }
+    }
+    out.push_str("  </g>\n");
+    out
+}
+
+pub fn render_action_icon(
+    annotation_index: usize,
+    center: Point,
+    end: Option<Point>,
+    action: crate::model::GestureAction,
+    text: Option<&str>,
+    size: f64,
+    font_family: &str,
+    font_size: f64,
+    tokens: &StyleTokens,
+    style_key: &str,
+    shadow: bool,
+    escape_fn: fn(&str) -> String,
+) -> String {
+    let filter_attr = if shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+    let cx = center.x;
+    let cy = center.y;
+    let r = size * 0.5;
+    let mw = size * 0.58;
+    let mh = size * 0.82;
+    let mx = cx - mw * 0.5;
+    let my = cy - mh * 0.5;
+
+    let mut out = format!("  <g class=\"action-icon-mark\"{filter_attr}>\n");
+    // Invisible hit rect
+    out.push_str(&format!(
+        "    <rect data-action-icon-index=\"{annotation_index}\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"none\"/>\n",
+        cx - r - 6.0, cy - r - 6.0, size + 12.0, size + 12.0
+    ));
+
+    match action {
+        crate::model::GestureAction::LeftClick | crate::model::GestureAction::RightClick | crate::model::GestureAction::DoubleClick => {
+            // Outer white halo circle for crisp readability on any screenshot
+            out.push_str(&format!(
+                "    <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.1}\" fill=\"#ffffff\" fill-opacity=\"0.92\" stroke=\"{}\" stroke-width=\"2.2\"/>\n",
+                r + 3.0, tokens.stroke_color
+            ));
+            // Mouse body
+            out.push_str(&format!(
+                "    <rect x=\"{mx:.1}\" y=\"{my:.1}\" width=\"{mw:.1}\" height=\"{mh:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" fill=\"#f8fafc\" stroke=\"#334155\" stroke-width=\"1.8\"/>\n",
+                mw * 0.48, mw * 0.48
+            ));
+            // Highlighted left or right button quadrant
+            let btn_h = mh * 0.42;
+            if matches!(action, crate::model::GestureAction::RightClick) {
+                out.push_str(&format!(
+                    "    <path d=\"M {cx:.1} {my:.1} H {:.1} Q {:.1} {my:.1} {:.1} {:.1} V {:.1} H {cx:.1} Z\" fill=\"{}\"/>\n",
+                    mx + mw - mw * 0.42, mx + mw, mx + mw, my + mw * 0.42, my + btn_h, tokens.fill_color
+                ));
+            } else {
+                out.push_str(&format!(
+                    "    <path d=\"M {cx:.1} {my:.1} H {:.1} Q {mx:.1} {my:.1} {mx:.1} {:.1} V {:.1} H {cx:.1} Z\" fill=\"{}\"/>\n",
+                    mx + mw * 0.42, my + mw * 0.42, my + btn_h, tokens.fill_color
+                ));
+            }
+            // Mouse divider lines
+            out.push_str(&format!(
+                "    <line x1=\"{mx:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"#334155\" stroke-width=\"1.4\"/>\n",
+                my + btn_h, mx + mw, my + btn_h
+            ));
+            out.push_str(&format!(
+                "    <line x1=\"{cx:.1}\" y1=\"{my:.1}\" x2=\"{cx:.1}\" y2=\"{:.1}\" stroke=\"#334155\" stroke-width=\"1.4\"/>\n",
+                my + btn_h
+            ));
+            // Double-click x2 badge
+            if matches!(action, crate::model::GestureAction::DoubleClick) {
+                out.push_str(&format!(
+                    "    <circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"9\" fill=\"{}\" stroke=\"#ffffff\" stroke-width=\"1.5\"/>\n",
+                    cx + r, cy - r, tokens.fill_color
+                ));
+                out.push_str(&format!(
+                    "    <text x=\"{:.1}\" y=\"{:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"10\" font-weight=\"800\" text-anchor=\"middle\" dominant-baseline=\"central\">×2</text>\n",
+                    cx + r, cy - r, tokens.text_color
+                ));
+            }
+        }
+        crate::model::GestureAction::Drag => {
+            let dest = end.unwrap_or(Point::new(cx + size * 2.2, cy));
+            // Dashed drag trajectory
+            out.push_str(&format!(
+                "    <line x1=\"{cx:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\" stroke-width=\"3\" stroke-dasharray=\"6 4\" stroke-linecap=\"round\" marker-end=\"url(#arrowhead-{style_key})\"/>\n",
+                dest.x, dest.y, tokens.stroke_color
+            ));
+            // Grab origin circle
+            out.push_str(&format!(
+                "    <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.1}\" fill=\"{}\" stroke=\"#ffffff\" stroke-width=\"2.5\"/>\n",
+                (r * 0.65).max(10.0), tokens.fill_color
+            ));
+            // 4-way move arrows inside origin circle
+            let a = (r * 0.34).max(5.0);
+            out.push_str(&format!(
+                "    <path d=\"M {:.1} {cy:.1} H {:.1} M {cx:.1} {:.1} V {:.1}\" stroke=\"{}\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n",
+                cx - a, cx + a, cy - a, cy + a, tokens.text_color
+            ));
+        }
+        crate::model::GestureAction::Scroll => {
+            out.push_str(&format!(
+                "    <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.1}\" fill=\"#ffffff\" fill-opacity=\"0.92\" stroke=\"{}\" stroke-width=\"2.2\"/>\n",
+                r + 3.0, tokens.stroke_color
+            ));
+            out.push_str(&format!(
+                "    <rect x=\"{mx:.1}\" y=\"{my:.1}\" width=\"{mw:.1}\" height=\"{mh:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" fill=\"#f8fafc\" stroke=\"#334155\" stroke-width=\"1.8\"/>\n",
+                mw * 0.48, mw * 0.48
+            ));
+            // Highlighted scroll wheel
+            let ww = (mw * 0.24).max(4.0);
+            let wh = mh * 0.3;
+            out.push_str(&format!(
+                "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{ww:.1}\" height=\"{wh:.1}\" rx=\"{:.1}\" fill=\"{}\"/>\n",
+                cx - ww * 0.5, my + mh * 0.16, ww * 0.5, tokens.fill_color
+            ));
+            // Up/down chevrons beside mouse
+            let ax = mx + mw + 4.5;
+            out.push_str(&format!(
+                "    <path d=\"M {:.1} {:.1} L {ax:.1} {:.1} L {:.1} {:.1} M {:.1} {:.1} L {ax:.1} {:.1} L {:.1} {:.1}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+                ax - 3.5, cy - 3.5, cy - 8.0, ax + 3.5, cy - 3.5,
+                ax - 3.5, cy + 3.5, cy + 8.0, ax + 3.5, cy + 3.5,
+                tokens.stroke_color
+            ));
+        }
+    }
+
+    if let Some(lbl) = text.map(str::trim).filter(|s| !s.is_empty()) {
+        let escaped = escape_fn(lbl);
+        let py = cy + r + 14.0;
+        out.push_str(&format!(
+            "    <text x=\"{cx:.1}\" y=\"{py:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\" stroke=\"#ffffff\" stroke-width=\"3\" stroke-linejoin=\"round\" paint-order=\"stroke fill\">{escaped}</text>\n",
+            tokens.stroke_color
+        ));
+    }
+
+    out.push_str("  </g>\n");
+    out
+}
+
+pub fn render_status_mark(
+    annotation_index: usize,
+    center: Point,
+    kind: crate::model::StatusKind,
+    skin: crate::model::StatusSkin,
+    text: Option<&str>,
+    size: f64,
+    font_family: &str,
+    font_size: f64,
+    shadow: bool,
+    escape_fn: fn(&str) -> String,
+) -> String {
+    let filter_attr = if shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+    let (color, default_label) = match kind {
+        crate::model::StatusKind::Ok => ("#16a34a", "OK"),
+        crate::model::StatusKind::Ng => ("#dc2626", "NG"),
+        crate::model::StatusKind::Warning => ("#d97706", "注意"),
+        crate::model::StatusKind::Tip => ("#0284c7", "ヒント"),
+    };
+    let label_str = text.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_label);
+    let escaped = escape_fn(label_str);
+    let cx = center.x;
+    let cy = center.y;
+    let r = size * 0.5;
+
+    let icon_svg = |icx: f64, icy: f64, ir: f64, stroke: &str| -> String {
+        match kind {
+            crate::model::StatusKind::Ok => format!(
+                "<path d=\"M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                icx - ir * 0.45, icy + ir * 0.05,
+                icx - ir * 0.1, icy + ir * 0.4,
+                icx + ir * 0.48, icy - ir * 0.35,
+                (ir * 0.22).max(2.2)
+            ),
+            crate::model::StatusKind::Ng => format!(
+                "<path d=\"M {:.1} {:.1} L {:.1} {:.1} M {:.1} {:.1} L {:.1} {:.1}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
+                icx - ir * 0.38, icy - ir * 0.38, icx + ir * 0.38, icy + ir * 0.38,
+                icx + ir * 0.38, icy - ir * 0.38, icx - ir * 0.38, icy + ir * 0.38,
+                (ir * 0.22).max(2.2)
+            ),
+            crate::model::StatusKind::Warning => format!(
+                "<line x1=\"{icx:.1}\" y1=\"{:.1}\" x2=\"{icx:.1}\" y2=\"{:.1}\" stroke=\"{stroke}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/><circle cx=\"{icx:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"{stroke}\"/>",
+                icy - ir * 0.42, icy + ir * 0.12, (ir * 0.22).max(2.2), icy + ir * 0.42, (ir * 0.13).max(1.5)
+            ),
+            crate::model::StatusKind::Tip => format!(
+                "<circle cx=\"{icx:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{:.1}\"/><line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{stroke}\" stroke-width=\"{:.1}\" stroke-linecap=\"round\"/>",
+                icy - ir * 0.12, ir * 0.36, (ir * 0.18).max(2.0),
+                icx - ir * 0.2, icy + ir * 0.42, icx + ir * 0.2, icy + ir * 0.42, (ir * 0.18).max(2.0)
+            ),
+        }
+    };
+
+    let mut out = format!("  <g class=\"status-mark\"{filter_attr}>\n");
+    match skin {
+        crate::model::StatusSkin::Badge => {
+            out.push_str(&format!(
+                "    <circle data-status-index=\"{annotation_index}\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"{color}\" stroke=\"#ffffff\" stroke-width=\"2.5\"/>\n    {}\n",
+                icon_svg(cx, cy, r, "#ffffff")
+            ));
+            if let Some(custom) = text.map(str::trim).filter(|s| !s.is_empty()) {
+                let esc_c = escape_fn(custom);
+                let tx = cx + r + 8.0;
+                out.push_str(&format!(
+                    "    <text x=\"{tx:.1}\" y=\"{cy:.1}\" fill=\"{color}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"800\" text-anchor=\"start\" dominant-baseline=\"central\" stroke=\"#ffffff\" stroke-width=\"3\" stroke-linejoin=\"round\" paint-order=\"stroke fill\">{esc_c}</text>\n"
+                ));
+            }
+        }
+        crate::model::StatusSkin::Stamp => {
+            let w = (label_str.chars().count() as f64 * font_size * 0.85 + size + 18.0).max(76.0);
+            let h = (size * 1.05).max(30.0);
+            let x = cx - w * 0.5;
+            let y = cy - h * 0.5;
+            out.push_str(&format!(
+                "    <g transform=\"rotate(-5 {cx:.1} {cy:.1})\">\n      <rect data-status-index=\"{annotation_index}\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"6\" fill=\"#ffffff\" fill-opacity=\"0.88\" stroke=\"{color}\" stroke-width=\"2.8\" stroke-dasharray=\"9 2 4 2\"/>\n      <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.1\" stroke-opacity=\"0.75\"/>\n      {}\n      <text x=\"{:.1}\" y=\"{cy:.1}\" fill=\"{color}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"800\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n    </g>\n",
+                x + 3.5, y + 3.5, w - 7.0, h - 7.0,
+                icon_svg(x + h * 0.5, cy, h * 0.38, color),
+                x + h * 0.5 + (w - h * 0.5) * 0.5
+            ));
+        }
+        crate::model::StatusSkin::Pill => {
+            let w = (label_str.chars().count() as f64 * font_size * 0.85 + size + 16.0).max(72.0);
+            let h = (size * 0.95).max(28.0);
+            let x = cx - w * 0.5;
+            let y = cy - h * 0.5;
+            out.push_str(&format!(
+                "    <rect data-status-index=\"{annotation_index}\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"{:.1}\" ry=\"{:.1}\" fill=\"{color}\" stroke=\"#ffffff\" stroke-width=\"2\"/>\n    {}\n    <text x=\"{:.1}\" y=\"{cy:.1}\" fill=\"#ffffff\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n",
+                h * 0.5, h * 0.5,
+                icon_svg(x + h * 0.5, cy, h * 0.38, "#ffffff"),
+                x + h * 0.5 + (w - h * 0.5) * 0.5
+            ));
+        }
+        crate::model::StatusSkin::Minimal => {
+            out.push_str(&format!(
+                "    <circle data-status-index=\"{annotation_index}\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"#ffffff\" fill-opacity=\"0.92\" stroke=\"{color}\" stroke-width=\"2.4\"/>\n    {}\n",
+                icon_svg(cx, cy, r, color)
+            ));
+            let tx = cx + r + 8.0;
+            out.push_str(&format!(
+                "    <text x=\"{tx:.1}\" y=\"{cy:.1}\" fill=\"{color}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"800\" text-anchor=\"start\" dominant-baseline=\"central\" stroke=\"#ffffff\" stroke-width=\"3\" stroke-linejoin=\"round\" paint-order=\"stroke fill\">{escaped}</text>\n"
+            ));
+        }
+    }
+    out.push_str("  </g>\n");
+    out
+}
+
+pub fn render_dimension_mark(
+    annotation_index: usize,
+    start: Point,
+    end: Point,
+    skin: crate::model::DimensionSkin,
+    label: &str,
+    font_family: &str,
+    font_size: f64,
+    tokens: &StyleTokens,
+    shadow: bool,
+    escape_fn: fn(&str) -> String,
+) -> String {
+    let filter_attr = if shadow { r#" filter="url(#markits-shadow)""# } else { "" };
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+    let ux = dx / len;
+    let uy = dy / len;
+    let nx = -uy;
+    let ny = ux;
+    let tick = 8.0;
+    let mx = (start.x + end.x) * 0.5;
+    let my = (start.y + end.y) * 0.5;
+    let escaped = escape_fn(label);
+    let pill_w = (label.chars().count() as f64 * font_size * 0.65 + 14.0).max(40.0);
+    let pill_h = (font_size * 1.55).max(20.0);
+
+    let dash = match skin {
+        crate::model::DimensionSkin::Dashed => r#" stroke-dasharray="6 4""#,
+        _ => "",
+    };
+    let line_color = tokens.stroke_color;
+    let sw = 2.2;
+    let ah = 7.0;
+    let aw = 4.5;
+
+    let mut out = format!("  <g class=\"dimension-mark\" data-dimension-index=\"{annotation_index}\"{filter_attr}>\n");
+    // End perpendicular ticks
+    out.push_str(&format!(
+        "    <line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{line_color}\" stroke-width=\"{sw}\" stroke-linecap=\"round\"/>\n",
+        start.x - nx * tick, start.y - ny * tick, start.x + nx * tick, start.y + ny * tick
+    ));
+    out.push_str(&format!(
+        "    <line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{line_color}\" stroke-width=\"{sw}\" stroke-linecap=\"round\"/>\n",
+        end.x - nx * tick, end.y - ny * tick, end.x + nx * tick, end.y + ny * tick
+    ));
+    // Main line
+    out.push_str(&format!(
+        "    <line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{line_color}\" stroke-width=\"{sw}\"{dash}/>\n",
+        start.x, start.y, end.x, end.y
+    ));
+    // Double arrowheads at both ends
+    if len > ah * 2.5 {
+        out.push_str(&format!(
+            "    <path d=\"M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1}\" fill=\"none\" stroke=\"{line_color}\" stroke-width=\"{sw}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+            start.x + ux * ah + nx * aw, start.y + uy * ah + ny * aw,
+            start.x, start.y,
+            start.x + ux * ah - nx * aw, start.y + uy * ah - ny * aw
+        ));
+        out.push_str(&format!(
+            "    <path d=\"M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1}\" fill=\"none\" stroke=\"{line_color}\" stroke-width=\"{sw}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+            end.x - ux * ah + nx * aw, end.y - uy * ah + ny * aw,
+            end.x, end.y,
+            end.x - ux * ah - nx * aw, end.y - uy * ah - ny * aw
+        ));
+    }
+    // Centered measurement label
+    match skin {
+        crate::model::DimensionSkin::Blueprint => {
+            out.push_str(&format!(
+                "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pill_w:.1}\" height=\"{pill_h:.1}\" rx=\"3\" fill=\"#0f172a\" stroke=\"{line_color}\" stroke-width=\"1.6\"/>\n    <text x=\"{mx:.1}\" y=\"{my:.1}\" fill=\"{line_color}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n",
+                mx - pill_w * 0.5, my - pill_h * 0.5
+            ));
+        }
+        crate::model::DimensionSkin::Dashed => {
+            out.push_str(&format!(
+                "    <text x=\"{mx:.1}\" y=\"{:.1}\" fill=\"{line_color}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"800\" text-anchor=\"middle\" dominant-baseline=\"central\" stroke=\"#ffffff\" stroke-width=\"3.5\" stroke-linejoin=\"round\" paint-order=\"stroke fill\">{escaped}</text>\n",
+                my - 10.0
+            ));
+        }
+        crate::model::DimensionSkin::Classic => {
+            out.push_str(&format!(
+                "    <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pill_w:.1}\" height=\"{pill_h:.1}\" rx=\"4\" fill=\"{}\" stroke=\"#ffffff\" stroke-width=\"1.5\"/>\n    <text x=\"{mx:.1}\" y=\"{my:.1}\" fill=\"{}\" font-family=\"{font_family}\" font-size=\"{font_size}\" font-weight=\"700\" text-anchor=\"middle\" dominant-baseline=\"central\">{escaped}</text>\n",
+                mx - pill_w * 0.5, my - pill_h * 0.5, tokens.fill_color, tokens.text_color
+            ));
+        }
+    }
+    out.push_str("  </g>\n");
+    out
+}

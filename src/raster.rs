@@ -552,6 +552,53 @@ fn apply_mosaics(source: &DynamicImage, scene: &Scene) -> image::RgbaImage {
     output
 }
 
+fn apply_magnifiers(source: &DynamicImage, scene: &Scene, output: &mut image::RgbaImage) {
+    let original = source.to_rgba8();
+    let w = source.width() as i32;
+    let h = source.height() as i32;
+    let resolved = crate::layout::LayoutEngine::new().layout_scene(&scene.visible_scene());
+    for ann in &resolved.annotations {
+        let crate::layout::ResolvedAnnotation::Magnifier {
+            target,
+            lens_center,
+            radius,
+            zoom,
+            shape,
+            ..
+        } = ann else { continue };
+        let tcx = target.center_x();
+        let tcy = target.center_y();
+        let r = *radius;
+        let rx_corner = (r * 0.28).clamp(8.0, 20.0);
+        let min_x = (lens_center.x - r).floor().max(0.0) as i32;
+        let max_x = (lens_center.x + r).ceil().min((w - 1) as f64) as i32;
+        let min_y = (lens_center.y - r).floor().max(0.0) as i32;
+        let max_y = (lens_center.y + r).ceil().min((h - 1) as f64) as i32;
+        for py in min_y..=max_y {
+            let dy = py as f64 - lens_center.y;
+            for px in min_x..=max_x {
+                let dx = px as f64 - lens_center.x;
+                let inside = match shape {
+                    crate::model::MagnifierShape::Circle => dx * dx + dy * dy <= r * r,
+                    crate::model::MagnifierShape::RoundedRect => {
+                        let ax = dx.abs() - (r - rx_corner);
+                        let ay = dy.abs() - (r - rx_corner);
+                        if ax <= 0.0 || ay <= 0.0 {
+                            dx.abs() <= r && dy.abs() <= r
+                        } else {
+                            ax * ax + ay * ay <= rx_corner * rx_corner
+                        }
+                    }
+                };
+                if !inside { continue; }
+                let sx = (tcx + dx / zoom).round().clamp(0.0, (w - 1) as f64) as u32;
+                let sy = (tcy + dy / zoom).round().clamp(0.0, (h - 1) as f64) as u32;
+                output.put_pixel(px as u32, py as u32, *original.get_pixel(sx, sy));
+            }
+        }
+    }
+}
+
 pub fn render_composed_png_bytes_with_crop(
     json: &str,
     image_bytes: &[u8],
@@ -600,10 +647,17 @@ fn render_composed_png_bytes_internal(
     let svg = &render_res.svg;
     let root_end = svg.find('>').ok_or("Generated SVG has no root element")? + 1;
     let mut mosaic_png = std::io::Cursor::new(Vec::new());
-    let has_mosaic = scene.visible_scene().annotations.iter()
-        .any(|annotation| matches!(annotation, crate::model::Annotation::Mosaic { .. }));
-    let (background, background_format) = if has_mosaic {
-        DynamicImage::ImageRgba8(apply_mosaics(&source, &scene)).write_to(&mut mosaic_png, ImageFormat::Png)?;
+    let visible_scene = scene.visible_scene();
+    let has_raster_fx = visible_scene.annotations.iter().any(|annotation| {
+        matches!(
+            annotation,
+            crate::model::Annotation::Mosaic { .. } | crate::model::Annotation::Magnifier { .. }
+        )
+    });
+    let (background, background_format) = if has_raster_fx {
+        let mut processed = apply_mosaics(&source, &scene);
+        apply_magnifiers(&source, &scene, &mut processed);
+        DynamicImage::ImageRgba8(processed).write_to(&mut mosaic_png, ImageFormat::Png)?;
         (mosaic_png.get_ref().as_slice(), "png")
     } else {
         (image_bytes, format_str)

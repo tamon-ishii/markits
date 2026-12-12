@@ -265,13 +265,13 @@ markits annotate screenshot.png \
 ```
 
 Arguments:
-- `--target <TARGET>`: UI element name (`"保存"`), role prefix (`"button:保存"`), `[x,y,w,h]` (`"[100,50,80,32]"`), or `[x,y]` for `--mark text`.
-- `--mark <TYPE>`: `pin` (default), `rect`, `rounded-rect`, `circle`, `callout`, `arrow`, `bezier-arrow`, `step-arrow`, `badge`, `label`, `text`, `mosaic`, `spotlight`, `bullseye`, `divider`.
+- `--target <TARGET>`: UI element name (`"保存"`), role prefix (`"button:保存"`), `[x,y,w,h]` (`"[100,50,80,32]"`), or `[x,y]` for point marks (`text`, `keycap`, `action-icon`, `status`).
+- `--mark <TYPE>`: `pin` (default), `rect`, `rounded-rect`, `circle`, `callout`, `step-callout`, `arrow`, `bezier-arrow`, `step-arrow`, `badge`, `label`, `text`, `magnifier`, `keycap`, `action-icon`, `status`, `dimension`, `mosaic`, `spotlight`, `bullseye`, `divider`.
 - `--theme <THEME>`: `standard`, `sketch`, `pop`, `minimal`, `manual`, `pastel`, `cyber`, `retro`, `blueprint`, `highlighter`.
-- `--skin <SKIN>`: Visual skin for the mark (sets `arrow_skin` on arrows, `skin` on shapes/callouts/labels/text/badges/mosaics/spotlights).
-- `--target-skin <SHAPE_SKIN>`: Target rectangle skin for `callout` and `badge` (`classic`, `sketch`, `double`, `bracket`, `marker`, `neon`, `tape`, `stamp`, `hatched`).
+- `--skin <SKIN>`: Visual skin for the mark (`arrow_skin` on arrows, `shape` on `magnifier`, `action` on `action-icon`, `skin` on shapes/callouts/step-callouts/labels/text/badges/keycaps/status/dimension/mosaics/spotlights).
+- `--target-skin <SHAPE_SKIN>`: Target rectangle skin for `callout`, `step-callout`, and `badge` (`classic`, `sketch`, `double`, `bracket`, `marker`, `neon`, `tape`, `stamp`, `hatched`).
 - `--align <ALIGN>`: Text alignment for `--mark text`: `left`, `center`, `right`.
-- `--step <NUMBER>`: Number shown by `badge` or `step-arrow` (for example, `--step 1`).
+- `--step <NUMBER>`: Number shown by `badge`, `step-arrow`, or `step-callout` (for example, `--step 1`).
 - `--text <STRING>`: Optional label or text content.
 - `--style <STYLE>`: `primary` (default), `secondary`, `warning`, `danger`, `info`, `step`, `pink`.
 - `--uimap <PATH>`: Optional external UIMap file: accepts either a `.json` file or an existing `.png` image with embedded metadata.
@@ -321,6 +321,12 @@ If coordinates are used directly, `target` is `[x, y, width, height]` in image p
 | Box with rounded corners | `{"type":"rounded-rect","target":"保存","rx":8}` |
 | Pin tag with icon/text | `{"type":"pin","target":"保存","text":"Click here"}` |
 | Add a callout with pointer | `{"type":"callout","target":"保存","text":"Explanation","outline":false}` |
+| Numbered step with callout | `{"type":"step-callout","target":"保存","step":1,"text":"Click Save","skin":"speech","badge_skin":"hexagon","target_skin":"sketch"}` |
+| Magnify a small UI detail | `{"type":"magnifier","target":"設定アイコン","zoom":2.5,"radius":64,"shape":"circle"}` |
+| Show keyboard shortcut | `{"type":"keycap","at":[120,80],"keys":["Ctrl","Shift","S"],"skin":"classic"}` |
+| Show mouse/drag gesture | `{"type":"action-icon","at":[140,120],"end":[260,120],"action":"drag","text":"Drop here"}` |
+| Stamp OK/NG/warning/tip status | `{"type":"status","at":[160,100],"kind":"ok","skin":"badge","text":"OK"}` |
+| Measure pixel width / spacing | `{"type":"dimension","start":[80,140],"end":[400,140],"skin":"classic"}` (auto `320px`, or custom `"text"`) |
 | Add a label only | `{"type":"label","target":"保存","text":"Explanation","outline":false}` |
 | Add free-placed text | `{"type":"text","at":[120,80],"text":"Title","skin":"heading","align":"center"}` |
 | Number a step | `{"type":"badge","target":"保存","step":1,"target_box":true,"target_skin":"bracket"}` |
@@ -343,6 +349,12 @@ Run `markits themes` (or `markits themes --json`) to list all available themes a
 - **Badge skins (`skin`)**: `classic`, `sketch`, `ring`, `square`, `hexagon`, `diamond`, `ribbon`, `double-ring`.
 - **Mosaic skins (`skin`)**: `pixel`, `blur`, `solid`, `frosted`, `hatched`, `dots`.
 - **Spotlight skins (`skin`)**: `classic`, `glow`, `dashed-frame`, `bracket-frame`, `vignette`, `warm`.
+- **Step callout (`step-callout`)**: `skin` (same as `callout`), `badge_skin` (same as `badge`), `target_skin` (same as `rect`), `step`, `text`, `target_box`.
+- **Magnifier (`magnifier`)**: `shape` (`circle`, `rounded-rect`), `zoom` (e.g. `2.2`), `radius`, optional `at` lens center.
+- **Keycap (`keycap`)**: `skin` (`classic`, `dark`, `sketch`, `flat`, `cyber`), `keys` (array of strings, e.g. `["Ctrl","Shift","S"]`).
+- **Action icon (`action-icon`)**: `action` (`left-click`, `right-click`, `double-click`, `drag`, `scroll`), `at`, optional `end` (for `drag`), `size`, optional `text`.
+- **Status stamp (`status`)**: `kind` (`ok`, `ng`, `warning`, `tip`), `skin` (`badge`, `stamp`, `pill`, `minimal`), optional `text`, `size`.
+- **Dimension guide (`dimension`)**: `skin` (`classic`, `dashed`, `blueprint`), `start` / `end` (or `target`), optional `text` (auto-computes `{N}px` when omitted).
 
 ```json
 {
