@@ -139,6 +139,10 @@ async fn start_window_selection(app: tauri::AppHandle) -> Result<(), String> {
     } else {
         None
     };
+    #[cfg(not(target_os = "windows"))]
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.set_fullscreen(true);
+    }
     captured.capture_shortcut = Some(app.state::<crate::AppState>().shortcut.lock().map_err(|e| e.to_string())?.clone());
     if let Some(overlay_win) = app.get_webview_window("overlay") {
         let state = app.state::<crate::AppState>();
