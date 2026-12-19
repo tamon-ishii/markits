@@ -258,6 +258,7 @@ pub async fn cmd_finish_capture(
         .capture_generation
         .load(Ordering::SeqCst);
     if let Some(overlay_win) = app.get_webview_window("overlay") {
+        set_overlay_window_alpha(&overlay_win, 0);
         let _ = overlay_win.hide();
     }
 
@@ -538,6 +539,7 @@ pub fn cmd_cancel_capture(app: tauri::AppHandle) -> Result<(), String> {
         pending.take();
     }
     if let Some(overlay_win) = app.get_webview_window("overlay") {
+        set_overlay_window_alpha(&overlay_win, 0);
         let _ = overlay_win.hide();
     }
     if app.state::<crate::AppState>().exit_on_capture_cancel()? {
@@ -688,6 +690,7 @@ fn configure_borderless_overlay_bounds(
 
 #[cfg(target_os = "windows")]
 fn set_overlay_window_alpha(window: &tauri::WebviewWindow, alpha: u8) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
         WS_EX_LAYERED,
@@ -695,6 +698,13 @@ fn set_overlay_window_alpha(window: &tauri::WebviewWindow, alpha: u8) {
     if let Ok(hwnd) = window.hwnd() {
         let hwnd = hwnd.0;
         unsafe {
+            let disable_transitions: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                &disable_transitions as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
             let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             if (ex_style as u32 & WS_EX_LAYERED) == 0 {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED as isize);
