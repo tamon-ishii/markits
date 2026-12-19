@@ -278,6 +278,7 @@ fn cmd_set_capture_shortcut(app: AppHandle, shortcut: String) -> Result<Shortcut
         state.capture_shortcut_down.store(false, std::sync::atomic::Ordering::SeqCst);
         if printscreen_hook::should_use_windows_printscreen_hook(&previous) {
             printscreen_hook::stop();
+            printscreen_hook::restore_windows_snipping_printscreen();
         }
         if let Ok(old) = previous.parse::<Shortcut>() {
             let _ = app.global_shortcut().unregister(old);

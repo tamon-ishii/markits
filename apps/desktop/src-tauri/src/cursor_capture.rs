@@ -214,7 +214,7 @@ async fn arm_cursor_capture(
     };
     *app.state::<crate::AppState>().cursor_guide.lock().map_err(|e| e.to_string())? = Some(status.clone());
     *app.state::<crate::AppState>().cursor_target.lock().map_err(|e| e.to_string())? = Some(target);
-    if let Some(main) = app.get_webview_window("main") { main.hide().map_err(|e| e.to_string())?; }
+    if let Some(main) = app.get_webview_window("main") { crate::commands::hide_window_immediately(&main); }
     let guide = if let Some(guide) = app.get_webview_window("cursor-guide") { guide } else {
         tauri::WebviewWindowBuilder::new(app,"cursor-guide",tauri::WebviewUrl::App("index.html".into()))
             .title(crate::i18n::text("MarkIts — 撮影キー待機", "MarkIts — Waiting for capture key"))

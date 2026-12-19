@@ -86,6 +86,7 @@ export class AnnotationEditor {
   private handlesLayerEl: SVGSVGElement;
   private snapGuideLayerEl: SVGSVGElement;
   private activeSnapLayerEl: SVGGElement | null = null;
+  private snapTargetsKey: string = '';
   private inspectorEl: HTMLElement;
   private layerListEl: HTMLElement;
   private layerCountEl: HTMLElement;
@@ -206,6 +207,9 @@ export class AnnotationEditor {
   private isCreating: boolean = false;
   private createStartX: number = 0;
   private createStartY: number = 0;
+  private createMouseDownClientX: number = 0;
+  private createMouseDownClientY: number = 0;
+  private hasDraggedCreate: boolean = false;
 
   // Render throttling / RAF coalescing state
   private isRendering: boolean = false;
@@ -1424,30 +1428,70 @@ export class AnnotationEditor {
     return Math.hypot(p.x - (v.x + t * (w.x - v.x)), p.y - (v.y + t * (w.y - v.y)));
   }
 
+  /**
+   * Single source of truth for UI elements that are both rendered as snap guides
+   * and eligible for snapping. Anything excluded here is neither shown nor snapped.
+   */
+  private getSnappableElements(): DetectedUiElement[] {
+    if (!this.isSnapEnabled || this.isCropMode || this.uiElements.length === 0) {
+      return [];
+    }
+    const activeType = (this.isDraggingAnnotation || this.isDraggingHandle) && this.selectedIndex !== null
+      ? this.scene.annotations[this.selectedIndex]?.type ?? this.activeTool
+      : this.activeTool;
+    if (activeType === 'label') return [];
+
+    const cw = this.scene.canvas.width;
+    const ch = this.scene.canvas.height;
+    const allowFullCanvas = activeType === 'mosaic';
+
+    const result: DetectedUiElement[] = [];
+    for (const el of this.uiElements) {
+      if (el.width <= 0 || el.height <= 0) continue;
+      if (!allowFullCanvas && cw > 200 && ch > 200 && el.width >= cw * 0.92 && el.height >= ch * 0.92) {
+        continue;
+      }
+      const isDup = result.some(
+        (r) =>
+          Math.abs(r.x - el.x) < 2 &&
+          Math.abs(r.y - el.y) < 2 &&
+          Math.abs(r.width - el.width) < 2 &&
+          Math.abs(r.height - el.height) < 2
+      );
+      if (!isDup) result.push(el);
+    }
+    return result;
+  }
+
   private findSnapPoint(x: number, y: number, threshold: number = 18): {
     x: number;
     y: number;
     snapped: boolean;
     element?: DetectedUiElement;
   } {
-    if (!this.isSnapEnabled || this.uiElements.length === 0 || this.isCropMode) {
+    const elements = this.getSnappableElements();
+    if (elements.length === 0) {
       return { x, y, snapped: false };
     }
 
-    let bestDist = threshold;
+    const zoom = Math.max(0.25, Math.min(1, this.zoomLevel || 1));
+    const effectiveThreshold = threshold / zoom;
+    let bestDist = effectiveThreshold;
+    let bestArea = Infinity;
     let bestPt: { x: number; y: number; el: DetectedUiElement } | null = null;
 
-    for (const el of this.uiElements) {
+    for (const el of elements) {
       // Ignore elements whose bounding box is completely away from the cursor
       if (
-        x < el.x - threshold ||
-        x > el.x + el.width + threshold ||
-        y < el.y - threshold ||
-        y > el.y + el.height + threshold
+        x < el.x - effectiveThreshold ||
+        x > el.x + el.width + effectiveThreshold ||
+        y < el.y - effectiveThreshold ||
+        y > el.y + el.height + effectiveThreshold
       ) {
         continue;
       }
 
+      const elArea = el.width * el.height;
       const pts = [
         // 4 corners
         { x: el.x, y: el.y },
@@ -1465,8 +1509,9 @@ export class AnnotationEditor {
 
       for (const pt of pts) {
         const dist = Math.hypot(x - pt.x, y - pt.y);
-        if (dist < bestDist) {
+        if (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && elArea < bestArea)) {
           bestDist = dist;
+          bestArea = elArea;
           bestPt = { ...pt, el };
         }
       }
@@ -1493,7 +1538,8 @@ export class AnnotationEditor {
     element?: DetectedUiElement;
     rect?: [number, number, number, number];
   } {
-    if (!this.isSnapEnabled || this.uiElements.length === 0 || this.isCropMode) {
+    const elements = this.getSnappableElements();
+    if (elements.length === 0) {
       return { snapped: false };
     }
 
@@ -1504,19 +1550,10 @@ export class AnnotationEditor {
     const w = maxX - minX;
     const h = maxY - minY;
 
-    const cw = this.scene.canvas.width;
-    const ch = this.scene.canvas.height;
-
     let bestElement: DetectedUiElement | null = null;
     let bestScore = Infinity;
 
-    for (const el of this.uiElements) {
-      // Exclude giant full-screen / background containers if canvas is reasonably sized
-      const isGiant =
-        el.width > 800 ||
-        el.height > 600 ||
-        (cw > 200 && ch > 200 && el.width * el.height > cw * ch * 0.45);
-      if (isGiant && this.activeTool !== 'mosaic') continue;
+    for (const el of elements) {
 
       // 1. Proximity of corners:
       // Does (x1, y1) start near top-left of el AND (x2, y2) near bottom-right?
@@ -1545,9 +1582,11 @@ export class AnnotationEditor {
         const overlapRatio = interArea / elArea;
         const coverageRatio = interArea / dragArea;
 
-        // If drag rectangle mostly covers the element (e.g. dragged over a button)
+        // If drag rectangle closely matches the element (prefer highest IoU regardless of element size)
         if (overlapRatio > 0.45 && coverageRatio > 0.35) {
-          const score = (1 - overlapRatio) * 100 + Math.sqrt(elArea) * 0.1;
+          const unionArea = elArea + dragArea - interArea;
+          const iou = unionArea > 0 ? interArea / unionArea : 0;
+          const score = (1 - iou) * 100;
           if (score < bestScore) {
             bestScore = score;
             bestElement = el;
@@ -1586,24 +1625,18 @@ export class AnnotationEditor {
     element?: DetectedUiElement;
     rect?: [number, number, number, number];
   } {
-    if (!this.isSnapEnabled || this.uiElements.length === 0 || this.isCropMode) {
+    const elements = this.getSnappableElements();
+    if (elements.length === 0) {
       return { snapped: false };
     }
 
     const centerX = x + w / 2;
     const centerY = y + h / 2;
-    const cw = this.scene.canvas.width;
-    const ch = this.scene.canvas.height;
 
     let bestElement: DetectedUiElement | null = null;
     let bestDist = threshold;
 
-    for (const el of this.uiElements) {
-      const isGiant =
-        el.width > 800 ||
-        el.height > 600 ||
-        (cw > 200 && ch > 200 && el.width * el.height > cw * ch * 0.45);
-      if (isGiant && this.activeTool !== 'mosaic') continue;
+    for (const el of elements) {
 
       const elCenterX = el.x + el.width / 2;
       const elCenterY = el.y + el.height / 2;
@@ -1639,12 +1672,10 @@ export class AnnotationEditor {
   private findSnapElementAtPoint(x: number, y: number): {
     snapped: boolean; element?: DetectedUiElement; rect?: [number, number, number, number];
   } {
-    if (!this.isSnapEnabled || this.isCropMode) return { snapped: false };
-    const area = this.scene.canvas.width * this.scene.canvas.height;
-    const candidates = this.uiElements.filter(el => el.width > 0 && el.height > 0
-      && (this.activeTool === 'mosaic'
-        || (el.width <= 800 && el.height <= 600 && el.width * el.height < area * 0.45))
-      && x >= el.x && x <= el.x + el.width && y >= el.y && y <= el.y + el.height);
+    const elements = this.getSnappableElements();
+    if (elements.length === 0) return { snapped: false };
+    const candidates = elements.filter(el =>
+      x >= el.x && x <= el.x + el.width && y >= el.y && y <= el.y + el.height);
     candidates.sort((a, b) => a.width * a.height - b.width * b.height);
     const element = candidates[0];
     return element ? { snapped: true, element, rect: [Math.round(element.x), Math.round(element.y), Math.round(element.width), Math.round(element.height)] }
@@ -1666,27 +1697,22 @@ export class AnnotationEditor {
   }
 
   private creationSnap(x: number, y: number, bypass: boolean) {
-    if (this.activeTool === 'label') return { x, y, snapped: false, element: undefined };
-    if (bypass) return { x, y, snapped: false, element: undefined };
+    if (this.activeTool === 'label') return { x, y, snapped: false, element: undefined, fromPoint: false };
+    if (bypass) return { x, y, snapped: false, element: undefined, fromPoint: false };
     const point = this.findSnapPoint(x, y);
-    if (point.snapped) return point;
+    if (point.snapped) return { ...point, fromPoint: true };
     const hit = this.findSnapElementAtPoint(x, y);
     return hit.snapped && hit.element
       ? { x: hit.element.x + hit.element.width / 2, y: hit.element.y + hit.element.height / 2,
-          snapped: true, element: hit.element }
-      : point;
+          snapped: true, element: hit.element, fromPoint: false }
+      : { ...point, fromPoint: false };
   }
 
   private createSnappedAnnotation(type: string, snap: { x: number; y: number; snapped: boolean; element?: DetectedUiElement }): Annotation {
     const annotation = this.createDefaultAnnotation(type, snap.x, snap.y);
     if (annotation.type !== 'label' && snap.snapped && snap.element && 'target' in annotation) {
       const el = snap.element;
-      const { width, height } = this.scene.canvas;
-      // Mosaic must cover the selected region, including large panels and windows.
-      if (type === 'mosaic' || (el.width <= 650 && el.height <= 450 && (width < 200 || height < 200 || (
-        el.width < width * 0.65 && el.height < height * 0.65 && el.width * el.height < width * height * 0.40)))) {
-        annotation.target = [Math.round(el.x), Math.round(el.y), Math.round(el.width), Math.round(el.height)];
-      }
+      annotation.target = [Math.round(el.x), Math.round(el.y), Math.round(el.width), Math.round(el.height)];
     }
     if (annotation.type === 'arrow') {
       const { width, height } = this.scene.canvas;
@@ -1703,21 +1729,24 @@ export class AnnotationEditor {
    */
   private renderAllSnapTargets(snap?: { x: number; y: number; snapped: boolean; element?: DetectedUiElement }) {
     if (!this.snapGuideLayerEl) return;
-    if (!this.isSnapEnabled || this.uiElements.length === 0 || this.isCropMode || this.activeTool === 'label' ||
-        (this.isDraggingAnnotation && this.selectedIndex !== null && this.scene.annotations[this.selectedIndex]?.type === 'label')) {
+    const elements = this.getSnappableElements();
+    if (elements.length === 0) {
       this.setHoverPreview(null);
       this.snapGuideLayerEl.innerHTML = '';
       this.activeSnapLayerEl = null;
+      this.snapTargetsKey = '';
       return;
     }
 
-    if (!this.activeSnapLayerEl || !this.snapGuideLayerEl.contains(this.activeSnapLayerEl)) {
-      const targets = this.uiElements.map((el) => `
+    const targetsKey = elements.map((el) => `${el.x},${el.y},${el.width},${el.height}`).join(';');
+    if (!this.activeSnapLayerEl || !this.snapGuideLayerEl.contains(this.activeSnapLayerEl) || this.snapTargetsKey !== targetsKey) {
+      const targets = elements.map((el) => `
         <rect class="snap-target-rect" x="${el.x}" y="${el.y}"
           width="${el.width}" height="${el.height}" rx="3" />
       `).join('');
       this.snapGuideLayerEl.innerHTML = `<g class="snap-targets">${targets}</g><g class="active-snap-layer"></g>`;
       this.activeSnapLayerEl = this.snapGuideLayerEl.querySelector('.active-snap-layer');
+      this.snapTargetsKey = targetsKey;
     }
 
     if (!snap?.snapped || !snap.element || !this.activeSnapLayerEl) {
@@ -1901,10 +1930,15 @@ export class AnnotationEditor {
     if (this.activeTool !== 'select') {
       const snap = this.creationSnap(coords.x, coords.y, e.altKey);
       this.isCreating = true;
-      this.createStartX = snap.x;
-      this.createStartY = snap.y;
+      this.createMouseDownClientX = e.clientX ?? coords.x;
+      this.createMouseDownClientY = e.clientY ?? coords.y;
+      this.hasDraggedCreate = false;
 
       const newAnno = this.createSnappedAnnotation(this.activeTool, snap);
+      // Keep point snap as drag origin, but do not warp rectangle drags to an element's center.
+      const useSnapOrigin = snap.fromPoint || !('target' in newAnno);
+      this.createStartX = useSnapOrigin ? snap.x : coords.x;
+      this.createStartY = useSnapOrigin ? snap.y : coords.y;
       this.clearSnapGuide();
       if (this.activeTool === 'arrow') {
         (newAnno as ArrowAnnotation).start = [Math.round(snap.x), Math.round(snap.y)];
@@ -2011,10 +2045,13 @@ export class AnnotationEditor {
         if (this.activeHandle.type === 'move') {
           const rawX = Math.max(0, Math.round(initTarget[0] + coords.x - this.dragStartX));
           const rawY = Math.max(0, Math.round(initTarget[1] + coords.y - this.dragStartY));
-          const moved = !e.altKey ? this.findSnapElementForMove(rawX, rawY, initTarget[2], initTarget[3]) : { snapped: false };
+          let moved = !e.altKey ? this.findSnapElementForMove(rawX, rawY, initTarget[2], initTarget[3]) : { snapped: false };
+          if (!e.altKey && !moved.snapped) {
+            moved = this.findSnapElementAtPoint(coords.x, coords.y);
+          }
           target[0] = moved.rect?.[0] ?? rawX;
           target[1] = moved.rect?.[1] ?? rawY;
-          if (moved.rect && ['badge', 'step-arrow', 'label', 'rect', 'rounded-rect', 'spotlight', 'mosaic'].includes(anno.type)) {
+          if (moved.rect && ['badge', 'step-arrow', 'label', 'rect', 'rounded-rect', 'spotlight', 'mosaic', 'callout', 'step-callout', 'circle', 'pin'].includes(anno.type)) {
             target[2] = moved.rect[2]; target[3] = moved.rect[3];
           }
           this.renderAllSnapTargets(moved.rect ? { x: target[0], y: target[1], snapped: true, element: moved.element } : undefined);
@@ -2101,13 +2138,16 @@ export class AnnotationEditor {
 
         if (!e.altKey && this.isSnapEnabled) {
           const isBadge = anno.type === 'badge' || anno.type === 'step-arrow';
-          const snap = isBadge
+          let snap = isBadge
             ? this.findSnapElementAtPoint(coords.x, coords.y)
             : this.findSnapElementForMove(rawX, rawY, initTarget[2], initTarget[3]);
+          if (!snap.snapped) {
+            snap = this.findSnapElementAtPoint(coords.x, coords.y);
+          }
           if (snap.snapped && snap.element && snap.rect) {
             target[0] = snap.rect[0];
             target[1] = snap.rect[1];
-            if (isBadge || anno.type === 'rect' || anno.type === 'rounded-rect' || anno.type === 'spotlight' || anno.type === 'mosaic') {
+            if (isBadge || ['rect', 'rounded-rect', 'spotlight', 'mosaic', 'callout', 'step-callout', 'circle', 'pin'].includes(anno.type)) {
               target[2] = snap.rect[2];
               target[3] = snap.rect[3];
             }
@@ -2131,6 +2171,14 @@ export class AnnotationEditor {
 
     // Dragging to create a new mark
     if (this.isCreating && this.selectedIndex !== null) {
+      if (!this.hasDraggedCreate) {
+        const clientX = e.clientX ?? coords.x;
+        const clientY = e.clientY ?? coords.y;
+        if (Math.hypot(clientX - this.createMouseDownClientX, clientY - this.createMouseDownClientY) < 8) {
+          return;
+        }
+        this.hasDraggedCreate = true;
+      }
       const snap = e.altKey ? { x: coords.x, y: coords.y, snapped: false } : this.findSnapPoint(coords.x, coords.y);
 
       const endX = snap.x;
@@ -2259,6 +2307,7 @@ export class AnnotationEditor {
         this.isDraggingHandle = false;
         this.isDraggingAnnotation = false;
         this.isCreating = false;
+        this.hasDraggedCreate = false;
         this.activeHandle = null;
         this.initialAnnotationState = null;
         this.clearSnapGuide();
@@ -2276,6 +2325,7 @@ export class AnnotationEditor {
       this.isDraggingHandle = false;
       this.isDraggingAnnotation = false;
       this.isCreating = false;
+      this.hasDraggedCreate = false;
       this.activeHandle = null;
       this.initialAnnotationState = null;
     }

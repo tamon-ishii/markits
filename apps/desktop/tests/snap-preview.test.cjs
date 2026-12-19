@@ -22,10 +22,12 @@ function fixture() {
     return exports;
   }
   const { AnnotationEditor } = load(path.join(__dirname, '../src/editor.ts'));
+  const { getDefaultToolStyles } = load(path.join(__dirname, '../src/tool-defaults.ts'));
   const editor = Object.create(AnnotationEditor.prototype);
   Object.assign(editor, {
     scene: { canvas: { width: 1000, height: 800 }, shadow: true, annotations: [] },
     uiElements: [{ x: 200, y: 200, width: 200, height: 80, name: 'Save', role: 'button' }],
+    toolDefaults: getDefaultToolStyles('default'),
     isSnapEnabled: true, activeTool: 'rect', hoverPreview: null, hoverPreviewKey: '', hoverPreviewRevision: 0,
     canvasContainerEl: { contains: () => true }, svgLayerEl: { innerHTML: '' },
     getCanvasCoords: event => ({ x: event.x, y: event.y }),
@@ -268,22 +270,121 @@ test('mosaic previews and creation preserve large target bounds', async () => {
   }
 });
 
-test('large mosaic targets remain available while dragging and moving', () => {
-  const { editor } = fixture();
-  editor.scene.canvas = { width: 1920, height: 1080 };
-  editor.activeTool = 'mosaic';
-  editor.uiElements = [{ x: 50, y: 50, width: 900, height: 650, name: 'Panel', role: 'pane' }];
-  assert.deepEqual(Array.from(editor.findSnapElementForRect(52, 52, 948, 698).rect), [50, 50, 900, 650]);
-  assert.deepEqual(Array.from(editor.findSnapElementForMove(52, 52, 900, 650).rect), [50, 50, 900, 650]);
-  editor.activeTool = 'rect';
-  assert.equal(editor.findSnapElementForRect(52, 52, 948, 698).snapped, false);
-  assert.equal(editor.findSnapElementForMove(52, 52, 900, 650).snapped, false);
+test('large targets remain available for all tools while hovering, creating, dragging, and moving', () => {
+  for (const tool of ['rect', 'rounded-rect', 'spotlight', 'callout', 'badge', 'mosaic']) {
+    const { editor, hover } = fixture();
+    editor.scene.canvas = { width: 1920, height: 1080 };
+    editor.activeTool = tool;
+    editor.uiElements = [{ x: 50, y: 50, width: 900, height: 650, name: 'Panel', role: 'pane' }];
+    const expected = [50, 50, 900, 650];
+
+    hover(120, 120);
+    assert.deepEqual(Array.from(editor.hoverPreview.target), expected, `${tool} hover`);
+    const created = editor.createSnappedAnnotation(tool, editor.creationSnap(120, 120, false));
+    assert.deepEqual(Array.from(created.target), expected, `${tool} create`);
+    assert.deepEqual(Array.from(editor.findSnapElementForRect(52, 52, 948, 698).rect), expected, `${tool} drag`);
+    assert.deepEqual(Array.from(editor.findSnapElementForMove(52, 52, 900, 650).rect), expected, `${tool} move`);
+  }
 });
 
-test('mosaic still prefers a smaller UI element inside a large panel', () => {
-  const { editor, hover } = fixture();
+test('moving an existing rect over a large element snaps to the element under the pointer', () => {
+  const { editor } = fixture();
+  editor.scene.canvas = { width: 1720, height: 1392 };
+  editor.uiElements = [{ x: 39, y: 567, width: 1642, height: 794, name: 'Terminal', role: 'group' }];
+  editor.scene.annotations = [{ type: 'rect', target: [880, 772, 61, 24] }];
+  editor.selectedIndex = 0;
+  editor.initialAnnotationState = JSON.parse(JSON.stringify(editor.scene.annotations[0]));
+  editor.isDraggingAnnotation = true;
+  editor.dragStartX = 910;
+  editor.dragStartY = 784;
+  editor.handlesLayerEl = { querySelector: () => null };
+
+  editor.handleMouseMove({ x: 600, y: 900, clientX: 600, clientY: 900, altKey: false });
+  assert.deepEqual(Array.from(editor.scene.annotations[0].target), [39, 567, 1642, 794]);
+});
+
+test('dragging around a large panel snaps to the panel instead of a smaller child inside it', () => {
+  const { editor } = fixture();
+  editor.scene.canvas = { width: 1920, height: 1080 };
+  editor.activeTool = 'rect';
+  editor.uiElements = [
+    { x: 50, y: 50, width: 900, height: 650, name: 'Panel', role: 'pane' },
+    { x: 100, y: 100, width: 400, height: 500, name: 'ChildList', role: 'list' },
+  ];
+  // Dragging roughly around the large panel (not within corner threshold, so overlap/IoU decides)
+  const snap = editor.findSnapElementForRect(95, 95, 910, 660);
+  assert.equal(snap.snapped, true);
+  assert.equal(snap.element.name, 'Panel');
+  assert.deepEqual(Array.from(snap.rect), [50, 50, 900, 650]);
+});
+
+test('smaller UI elements inside a large panel remain preferred when hovering inside them', () => {
+  for (const tool of ['rect', 'mosaic']) {
+    const { editor, hover } = fixture();
+    editor.activeTool = tool;
+    editor.uiElements.push({ x: 0, y: 0, width: 1000, height: 800, name: 'Panel', role: 'pane' });
+    hover();
+    assert.deepEqual(Array.from(editor.hoverPreview.target), [200, 200, 200, 80], tool);
+  }
+});
+
+test('clicking a large element with slight pointer jitter preserves the snapped target', () => {
+  const { editor } = fixture();
+  Object.assign(editor, {
+    render() {}, updateInspector() {}, setTool() {}, pushState() {},
+  });
+  editor.scene.canvas = { width: 1720, height: 1392 };
+  editor.activeTool = 'rect';
+  editor.uiElements = [{ x: 39, y: 567, width: 1642, height: 794, name: 'Terminal', role: 'group' }];
+  const evt = (x, y) => ({ button: 0, x, y, clientX: x, clientY: y, altKey: false, shiftKey: false, target: { dataset: {} }, stopPropagation() {} });
+
+  editor.handleMouseDown(evt(880, 772));
+  editor.handleMouseMove(evt(883, 774));
+  editor.handleMouseUp(evt(883, 774));
+  assert.deepEqual(Array.from(editor.scene.annotations[0].target), [39, 567, 1642, 794]);
+});
+
+test('dragging across a large element from inside its top-left snaps to the full element', () => {
+  const { editor } = fixture();
+  Object.assign(editor, {
+    render() {}, updateInspector() {}, setTool() {}, pushState() {},
+  });
+  editor.scene.canvas = { width: 1720, height: 1392 };
+  editor.activeTool = 'rect';
+  editor.uiElements = [{ x: 482, y: 84, width: 1238, height: 1308, name: 'Editor', role: 'input' }];
+  const evt = (x, y) => ({ button: 0, x, y, clientX: x, clientY: y, altKey: false, shiftKey: false, target: { dataset: {} }, stopPropagation() {} });
+
+  editor.handleMouseDown(evt(500, 100));
+  editor.handleMouseMove(evt(1700, 1350));
+  editor.handleMouseUp(evt(1700, 1350));
+  assert.deepEqual(Array.from(editor.scene.annotations[0].target), [482, 84, 1238, 1308]);
+});
+
+test('non-snappable near-fullscreen containers are neither rendered nor snapped for non-mosaic tools', () => {
+  const { editor } = fixture();
+  editor.scene.canvas = { width: 1000, height: 800 };
+  editor.uiElements = [
+    { x: 10, y: 10, width: 980, height: 780, name: 'Backdrop', role: 'pane' },
+    { x: 200, y: 200, width: 200, height: 80, name: 'Save', role: 'button' },
+    { x: 200, y: 200, width: 200, height: 80, name: 'Save', role: 'button' },
+  ];
+  const activeLayer = { innerHTML: '' };
+  editor.snapGuideLayerEl = {
+    innerHTML: '',
+    contains: node => node === activeLayer,
+    querySelector: () => activeLayer,
+  };
+  delete editor.renderAllSnapTargets;
+
+  editor.activeTool = 'rect';
+  assert.equal(editor.getSnappableElements().length, 1);
+  assert.equal(editor.creationSnap(50, 50, false).snapped, false);
+  editor.renderAllSnapTargets();
+  assert.equal((editor.snapGuideLayerEl.innerHTML.match(/snap-target-rect/g) || []).length, 1);
+
   editor.activeTool = 'mosaic';
-  editor.uiElements.push({ x: 0, y: 0, width: 1000, height: 800, name: 'Panel', role: 'pane' });
-  hover();
-  assert.deepEqual(Array.from(editor.hoverPreview.target), [200, 200, 200, 80]);
+  assert.equal(editor.getSnappableElements().length, 2);
+  assert.equal(editor.creationSnap(50, 50, false).snapped, true);
+  editor.renderAllSnapTargets();
+  assert.equal((editor.snapGuideLayerEl.innerHTML.match(/snap-target-rect/g) || []).length, 2);
 });

@@ -100,40 +100,105 @@ impl Bridge {
         if unsafe { (self.context)(hwnd, &mut vm, &mut context) } == 0 || context == 0 { return Vec::new(); }
         let mut output = Vec::new();
         let mut visited = 0;
-        self.walk(vm, context, 0, request, Instant::now() + Duration::from_millis(1500), &mut visited, &mut output);
+        let clip = (
+            request.target.x,
+            request.target.y,
+            request.target.x + request.target.width,
+            request.target.y + request.target.height,
+        );
+        self.walk(vm, context, 0, clip, request, Instant::now() + Duration::from_millis(1500), &mut visited, &mut output);
         unsafe { (self.release)(vm, context); }
         output
     }
 
-    fn walk(&self, vm: i32, context: i64, depth: usize, request: &Request, deadline: Instant, visited: &mut usize, output: &mut Vec<DetectedUiElement>) {
+    fn walk(&self, vm: i32, context: i64, depth: usize, clip: (f64, f64, f64, f64), request: &Request, deadline: Instant, visited: &mut usize, output: &mut Vec<DetectedUiElement>) {
         if depth > request.depth || *visited >= 5000 || output.len() >= 1000 || Instant::now() >= deadline { return; }
         *visited += 1;
         pump_messages();
         let mut info: ContextInfo = unsafe { std::mem::zeroed() };
         if unsafe { (self.info)(vm, context, &mut info) } == 0 { return; }
+        let states = utf16(&info.states_en);
+        if is_hidden_state(&states) { return; }
+        let role_en = utf16(&info.role_en);
         let name = utf16(&info.name);
-        if let Some(role) = role_name(&utf16(&info.role_en), !name.is_empty()) {
-            let x = info.x as f64 - request.origin.0 as f64;
-            let y = info.y as f64 - request.origin.1 as f64;
-            let target = &request.target;
-            if info.width > 4 && info.height > 4 && x < target.x + target.width && y < target.y + target.height
-                && x + info.width as f64 > target.x && y + info.height as f64 > target.y
-                && !utf16(&info.states_en).split(',').any(|state| matches!(state.trim(), "invisible" | "offscreen"))
-            {
-                output.push(DetectedUiElement { role: role.into(), name: (!name.is_empty()).then_some(name),
-                    window_id: None, pid: request.target.pid, x, y, width: info.width as f64, height: info.height as f64 });
+        let x = info.x as f64 - request.origin.0 as f64;
+        let y = info.y as f64 - request.origin.1 as f64;
+        let w = info.width as f64;
+        let h = info.height as f64;
+        let visible = if w > 0.0 && h > 0.0 { intersect_rect(clip, (x, y, x + w, y + h)) } else { None };
+        if let (Some(role), Some((vx1, vy1, vx2, vy2))) = (role_name(&role_en, !name.is_empty()), visible) {
+            let vw = vx2 - vx1;
+            let vh = vy2 - vy1;
+            if vw > 4.0 && vh > 4.0 {
+                let opt_name = (!name.is_empty()).then_some(name);
+                let is_dup = output.iter().any(|existing| {
+                    existing.role == role
+                        && existing.name == opt_name
+                        && (existing.x - vx1).abs() < 2.0
+                        && (existing.y - vy1).abs() < 2.0
+                        && (existing.width - vw).abs() < 2.0
+                        && (existing.height - vh).abs() < 2.0
+                });
+                if !is_dup {
+                    output.push(DetectedUiElement {
+                        role: role.into(),
+                        name: opt_name,
+                        window_id: None,
+                        pid: request.target.pid,
+                        x: vx1,
+                        y: vy1,
+                        width: vw,
+                        height: vh,
+                    });
+                }
             }
         }
         if depth >= request.depth { return; }
+        let child_clip = if is_clip_container(&role_en) && w > 0.0 && h > 0.0 {
+            match visible {
+                Some(rect) if rect.2 - rect.0 > 4.0 && rect.3 - rect.1 > 4.0 => rect,
+                _ => return,
+            }
+        } else {
+            clip
+        };
         for index in 0..info.children.clamp(0, 5000) {
             if Instant::now() >= deadline || *visited >= 5000 || output.len() >= 1000 { break; }
             let child = unsafe { (self.child)(vm, context, index) };
             if child != 0 {
-                self.walk(vm, child, depth + 1, request, deadline, visited, output);
+                self.walk(vm, child, depth + 1, child_clip, request, deadline, visited, output);
                 unsafe { (self.release)(vm, child); }
             }
         }
     }
+}
+
+fn is_hidden_state(states: &str) -> bool {
+    states.split(',').any(|state| matches!(state.trim(), "invisible" | "offscreen"))
+}
+
+fn is_clip_container(role: &str) -> bool {
+    matches!(
+        role,
+        "viewport"
+            | "scroll pane"
+            | "split pane"
+            | "panel"
+            | "layered pane"
+            | "root pane"
+            | "frame"
+            | "dialog"
+            | "internal frame"
+            | "page tab list"
+    )
+}
+
+fn intersect_rect(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let x1 = a.0.max(b.0);
+    let y1 = a.1.max(b.1);
+    let x2 = a.2.min(b.2);
+    let y2 = a.3.min(b.3);
+    (x2 > x1 && y2 > y1).then_some((x1, y1, x2, y2))
 }
 
 fn utf16(value: &[u16]) -> String {
@@ -186,5 +251,14 @@ mod tests {
         assert_eq!(role_name("panel", false), None);
         assert_eq!(role_name("panel", true), Some("group"));
         assert_eq!(utf16(&[65, 66, 0, 67]), "AB");
+        assert!(is_hidden_state("enabled, invisible"));
+        assert!(!is_hidden_state("enabled, visible, showing"));
+        assert!(is_clip_container("viewport"));
+        assert!(is_clip_container("scroll pane"));
+        assert_eq!(
+            intersect_rect((481.0, 84.0, 1718.0, 567.0), (481.0, 84.0, 1718.0, 1391.0)),
+            Some((481.0, 84.0, 1718.0, 567.0))
+        );
+        assert_eq!(intersect_rect((0.0, 0.0, 100.0, 100.0), (200.0, 200.0, 300.0, 300.0)), None);
     }
 }

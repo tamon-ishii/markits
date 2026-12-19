@@ -23,13 +23,54 @@ impl Drop for DetailScanGuard {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn hide_window_immediately(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let win = window.clone();
+    if window
+        .run_on_main_thread(move || {
+            if let Ok(hwnd) = win.hwnd() {
+                let hwnd = hwnd.0;
+                unsafe {
+                    let disable_transitions: i32 = 1;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                        &disable_transitions as *const i32 as *const _,
+                        std::mem::size_of::<i32>() as u32,
+                    );
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+            let _ = win.hide();
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.recv_timeout(Duration::from_millis(200));
+    } else {
+        let _ = window.hide();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn hide_window_immediately(window: &tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
 fn wait_for_capture_compositor() {
     // Wait for the hidden window to leave the composed desktop, without a
     // fixed 350 ms delay on Windows. Other desktops may animate unmapping.
     #[cfg(target_os = "windows")]
     unsafe {
-        if windows_sys::Win32::Graphics::Dwm::DwmFlush() < 0 {
-            std::thread::sleep(Duration::from_millis(50));
+        // Flush two compositor frames so an in-flight frame cannot still contain
+        // the just-hidden MarkIts window.
+        if windows_sys::Win32::Graphics::Dwm::DwmFlush() < 0
+            || windows_sys::Win32::Graphics::Dwm::DwmFlush() < 0
+        {
+            std::thread::sleep(Duration::from_millis(80));
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -40,7 +81,7 @@ fn wait_for_capture_compositor() {
 pub async fn cmd_capture_screen(app: tauri::AppHandle) -> Result<capture::CapturedImage, String> {
     let window = app.get_webview_window("main");
     if let Some(ref w) = window {
-        let _ = w.hide();
+        hide_window_immediately(w);
     }
 
     let res = tauri::async_runtime::spawn_blocking(
@@ -82,7 +123,7 @@ async fn start_window_selection(app: tauri::AppHandle) -> Result<(), String> {
         + 1;
     let main_win = app.get_webview_window("main");
     if let Some(ref w) = main_win {
-        let _ = w.hide();
+        hide_window_immediately(w);
     }
 
     let res = tauri::async_runtime::spawn_blocking(

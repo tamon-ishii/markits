@@ -137,6 +137,78 @@ mod imp {
             *guard = None;
         }
     }
+
+    /// If a previous version disabled Windows Snipping Tool's PrintScreen binding
+    /// in the registry, restore it to enabled (1) when MarkIts releases PrintScreen.
+    pub fn restore_windows_snipping_printscreen() {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, RegCloseKey,
+            RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+        };
+        let subkey: Vec<u16> = "Control Panel\\Keyboard\0".encode_utf16().collect();
+        let value_name: Vec<u16> = "PrintScreenKeyForSnippingEnabled\0".encode_utf16().collect();
+        let mut hkey: HKEY = null_mut();
+        let opened = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_QUERY_VALUE | KEY_SET_VALUE,
+                &mut hkey,
+            )
+        };
+        if opened != ERROR_SUCCESS {
+            return;
+        }
+        let mut data_type: u32 = 0;
+        let mut data: u32 = 0;
+        let mut data_len: u32 = std::mem::size_of::<u32>() as u32;
+        let queried = unsafe {
+            RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                null_mut(),
+                &mut data_type,
+                &mut data as *mut u32 as *mut u8,
+                &mut data_len,
+            )
+        };
+        if queried == ERROR_SUCCESS && data_type == REG_DWORD && data == 0 {
+            let enabled: u32 = 1;
+            let written = unsafe {
+                RegSetValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    0,
+                    REG_DWORD,
+                    &enabled as *const u32 as *const u8,
+                    std::mem::size_of::<u32>() as u32,
+                )
+            };
+            if written == ERROR_SUCCESS {
+                let mut result: usize = 0;
+                unsafe {
+                    SendMessageTimeoutW(
+                        HWND_BROADCAST,
+                        WM_SETTINGCHANGE,
+                        0,
+                        subkey.as_ptr() as LPARAM,
+                        SMTO_ABORTIFHUNG,
+                        500,
+                        &mut result,
+                    );
+                }
+            }
+        }
+        unsafe {
+            RegCloseKey(hkey);
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -150,9 +222,11 @@ mod imp {
     }
 
     pub fn stop() {}
+
+    pub fn restore_windows_snipping_printscreen() {}
 }
 
-pub use imp::{start, stop};
+pub use imp::{restore_windows_snipping_printscreen, start, stop};
 
 pub fn should_use_windows_printscreen_hook(shortcut: &str) -> bool {
     cfg!(target_os = "windows") && shortcut.eq_ignore_ascii_case("PrintScreen")
