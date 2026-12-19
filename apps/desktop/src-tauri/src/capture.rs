@@ -24,8 +24,6 @@ pub struct CapturedImage {
     pub include_cursor: bool,
     #[serde(default)]
     pub capture_shortcut: Option<String>,
-    #[serde(default)]
-    pub recording_mode: bool,
     pub width: u32,
     pub height: u32,
     pub data_url: String,
@@ -48,7 +46,6 @@ pub fn rgba_to_captured_image(img: &RgbaImage) -> Result<CapturedImage, CaptureE
     Ok(CapturedImage {
         include_cursor: false,
         capture_shortcut: None,
-        recording_mode: false,
         width: img.width(),
         height: img.height(),
         data_url,

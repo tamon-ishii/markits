@@ -354,19 +354,6 @@ pub async fn capture_pending(app: &tauri::AppHandle) -> Result<bool, String> {
     result
 }
 
-pub fn snapshot_window(id: &str) -> Result<crate::capture::CapturedImage, String> {
-    capture_window(id, true)
-}
-
-/// Small cursor-free sample for detecting redraw/transition completion.
-pub(crate) fn sample_window_frame(window: &markits::window_capture::WindowInfo) -> Result<image::GrayImage, String> {
-    #[cfg(target_os = "windows")]
-    let pixels = image::DynamicImage::ImageRgba8(windows::screen_pixels(window)?);
-    #[cfg(not(target_os = "windows"))]
-    let pixels = image::DynamicImage::ImageRgb8(markits::window_capture::read_window_pixels(&window.id, None)?);
-    Ok(pixels.resize_exact(96, 64, image::imageops::FilterType::Triangle).into_luma8())
-}
-
 pub fn snapshot_target(
     target: &CursorCaptureTarget,
 ) -> Result<crate::capture::CapturedImage, String> {
@@ -410,92 +397,9 @@ pub fn snapshot_target_with_cursor(target: &CursorCaptureTarget, include_cursor:
 
 fn single_capture(target: &CursorCaptureTarget) -> Result<String, String> {
     if let Some(id) = target.window_id() {
-        return crate::recording::single_pointer_capture(id);
+        return capture_window(id, true).map(|captured| captured.data_url);
     }
-    let bounds = target.bounds()?;
-    let mut pointer = pointer_in_bounds(&bounds)?;
-    let captured = snapshot_target(target)?;
-    #[cfg(target_os = "windows")]
-    if let Some(pointer) = &mut pointer {
-        pointer.target =
-            markits::recording::named_target_at_point(pointer.x as i32, pointer.y as i32)
-                .map(|(target, _)| target);
-    }
-    let saved = crate::playback::SavedRecording {
-        capture_area: Some(target.clone()),
-        window_id: String::new(),
-        pid: 0,
-        recording: markits::recording::OperationRecording {
-            version: 1,
-            window: bounds.title,
-            bounds: [
-                bounds.x as i64,
-                bounds.y as i64,
-                bounds.width as i64,
-                bounds.height as i64,
-            ],
-            events: vec![markits::recording::RecordedEvent::Screenshot {
-                elapsed_ms: 0,
-                include_cursor: true,
-                pointer,
-            }],
-        },
-    };
-    let png = crate::metadata::embed_text_chunk(
-        &captured.raw_png,
-        crate::playback::OPERATIONS_KEY,
-        &serde_json::to_string(&saved).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    use base64::Engine;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(png)
-    ))
-}
-
-pub fn current_pointer(id: &str) -> Result<Option<markits::recording::RecordedPointer>, String> {
-    let window = markits::window_capture::list_windows()?
-        .into_iter()
-        .find(|w| w.id == id)
-        .ok_or(crate::i18n::text("撮影対象のウィンドウが見つかりません", "Capture target window not found"))?;
-    pointer_in_bounds(&window)
-}
-
-pub(crate) fn pointer_in_bounds(
-    window: &markits::window_capture::WindowInfo,
-) -> Result<Option<markits::recording::RecordedPointer>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
-        let mut position = POINT { x: 0, y: 0 };
-        if unsafe { GetCursorPos(&mut position) } == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        if position.x < window.x
-            || position.y < window.y
-            || position.x as f64 >= window.x as f64 + window.width as f64
-            || position.y as f64 >= window.y as f64 + window.height as f64
-        {
-            return Ok(None);
-        }
-        Ok(Some(markits::recording::RecordedPointer {
-            x: position.x as f64,
-            y: position.y as f64,
-            target: None,
-            target_offset: None,
-        }))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window;
-        Ok(None)
-    }
-}
-
-#[cfg(target_os = "windows")]
-pub fn snapshot_without_cursor(id: &str) -> Result<Vec<u8>, String> {
-    capture_window(id, false).map(|captured| captured.raw_png)
+    snapshot_target(target).map(|captured| captured.data_url)
 }
 
 fn capture_window(id: &str, include_cursor: bool) -> Result<crate::capture::CapturedImage, String> {
@@ -505,12 +409,11 @@ fn capture_window(id: &str, include_cursor: bool) -> Result<crate::capture::Capt
             .into_iter()
             .find(|w| w.id == id)
             .ok_or(crate::i18n::text("撮影対象のウィンドウが見つかりません", "Capture target window not found"))?;
-        let mut image = crate::playback_trace::measure("snapshot.read_pixels", || windows::screen_pixels(&window))?;
+        let mut image = windows::screen_pixels(&window)?;
         if include_cursor {
             windows::draw_current_cursor(&mut image, &window)?;
         }
-        let mut captured = crate::playback_trace::measure("snapshot.encode_png", ||
-            crate::capture::rgba_to_captured_image(&image)).map_err(|e| e.to_string())?;
+        let mut captured = crate::capture::rgba_to_captured_image(&image).map_err(|e| e.to_string())?;
         let target = markits::semantic_target::window_context(id)?;
         captured.raw_png = crate::metadata::embed_text_chunk(
             &captured.raw_png,
@@ -529,43 +432,6 @@ fn capture_window(id: &str, include_cursor: bool) -> Result<crate::capture::Capt
     {
         let _ = (id, include_cursor);
         Err(crate::i18n::text("マウスポインタ付き撮影はWindows専用です", "Pointer capture is available only on Windows").into())
-    }
-}
-
-#[cfg(test)]
-mod capture_target_tests {
-    use super::*;
-
-    #[test]
-    fn fullscreen_cursor_recording_roundtrips_without_a_window_dependency() {
-        let saved = crate::playback::SavedRecording {
-            capture_area: Some(CursorCaptureTarget::Fullscreen),
-            window_id: String::new(),
-            pid: 0,
-            recording: markits::recording::OperationRecording {
-                version: 1,
-                window: "Screen".into(),
-                bounds: [0, 0, 1920, 1080],
-                events: vec![markits::recording::RecordedEvent::Screenshot {
-                    elapsed_ms: 0,
-                    include_cursor: true,
-                    pointer: Some(markits::recording::RecordedPointer {
-                        x: 125.0,
-                        y: 250.0,
-                        target: None,
-                        target_offset: None,
-                    }),
-                }],
-            },
-        };
-        let restored: crate::playback::SavedRecording =
-            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
-        assert_eq!(restored.capture_area, Some(CursorCaptureTarget::Fullscreen));
-        assert!(restored.window_id.is_empty());
-        assert!(
-            matches!(&restored.recording.events[0], markits::recording::RecordedEvent::Screenshot { include_cursor: true, pointer: Some(pointer), .. }
-            if pointer.x == 125.0 && pointer.y == 250.0)
-        );
     }
 }
 

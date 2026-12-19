@@ -5,13 +5,12 @@ use std::io::{self, Read};
 use std::process::ExitCode;
 
 use markits::{cli_support, raster};
-mod cli_automation;
 mod cli_commands;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "markits",
-    about = "Capture screenshots, annotate UI targets, export editable images, and replay window operations",
+    about = "Capture screenshots, annotate UI targets, and export editable images",
     after_help = "AI/LLM usage guide: run `markits manual` to print the bundled Markdown manual.",
     version
 )]
@@ -28,12 +27,6 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Extract a capture recipe as JSON without executing its script or operations
-    Recipe(cli_automation::RecipeArgs),
-    /// Launch an app/script, operate its window, capture and embed a reproducible recipe
-    CaptureRun(cli_automation::CaptureRunArgs),
-    /// Launch and recapture using the recipe embedded in an image (executes saved script/input)
-    Recapture(cli_automation::RecaptureArgs),
     /// Convert/export PNG, JPEG, WebP or JPEG XL; flattened unless --editing-metadata
     Export {
         image: std::path::PathBuf,
@@ -45,15 +38,6 @@ enum Commands {
         #[command(subcommand)]
         command: cli_commands::HistoryCommand,
     },
-    /// Record window input; control an active session from another CLI invocation
-    Record {
-        #[command(subcommand)]
-        command: cli_commands::RecordCommand,
-    },
-    /// Replay recorded operations and capture screenshots (actually operates the target window)
-    Replay(cli_commands::ReplayArgs),
-    #[command(hide = true)]
-    RecordWorker { session: std::path::PathBuf },
     /// Remove MarkIts edit metadata from PNG, WebP, or JPEG XL without changing pixels
     StripMetadata {
         /// Image containing MarkIts metadata
@@ -408,27 +392,15 @@ fn series_path(base: &std::path::Path, index: u32) -> std::path::PathBuf {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().nth(1).as_deref() == Some("--manual-studio-record-input") {
-        let path = std::env::args_os()
-            .nth(2)
-            .ok_or("Missing input recorder event path")?;
-        return markits::recording::run_helper(std::path::Path::new(&path)).map_err(Into::into);
-    }
     let cli = Cli::parse();
     let _depth = markits::ui_elements::capture_depth_scope(cli.ui_depth as usize);
     let editing_metadata = cli.editing_metadata;
 
     match cli.command {
-        Commands::Recipe(args) => cli_automation::recipe(args)?,
-        Commands::CaptureRun(args) => cli_automation::capture_run(args)?,
-        Commands::Recapture(args) => cli_automation::recapture(args)?,
         Commands::Export { image, output } => {
             cli_commands::export(&image, &output, editing_metadata)?
         }
         Commands::History { command } => cli_commands::history(command)?,
-        Commands::Record { command } => cli_commands::record(command)?,
-        Commands::Replay(args) => cli_commands::replay(args)?,
-        Commands::RecordWorker { session } => cli_commands::record_worker(&session)?,
         Commands::StripMetadata { image, output } => {
             if image
                 .canonicalize()
@@ -539,13 +511,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("Valid annotation document");
         }
         Commands::Inspect { image, uimap } => {
-            let (bytes, info) = raster::read_image(&image)?;
+            let (_bytes, info) = raster::read_image(&image)?;
             let mut obj = serde_json::json!({
                 "width": info.width,
                 "height": info.height,
                 "format": info.format,
                 "has_uimap": info.uimap.is_some(),
-                "has_capture_recipe": raster::extract_png_text_chunk(&bytes, markits::recording_metadata::RECIPE_KEY).is_some(),
                 "uimap_elements_count": info.uimap.as_ref().map(|v| v.len()).unwrap_or(0),
             });
             if uimap {

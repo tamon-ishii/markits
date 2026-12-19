@@ -1,13 +1,12 @@
+pub mod autostart;
+mod printscreen_hook;
 pub mod capture;
 pub mod commands;
 mod image_export;
 pub mod history;
 pub mod metadata;
 pub mod ui_elements;
-pub mod recording;
-pub mod playback;
 mod i18n;
-pub mod playback_trace;
 mod cursor_capture;
 mod single_instance;
 
@@ -277,6 +276,9 @@ fn cmd_set_capture_shortcut(app: AppHandle, shortcut: String) -> Result<Shortcut
     let previous = state.shortcut.lock().map_err(|e| e.to_string())?.clone();
     if previous != shortcut {
         state.capture_shortcut_down.store(false, std::sync::atomic::Ordering::SeqCst);
+        if printscreen_hook::should_use_windows_printscreen_hook(&previous) {
+            printscreen_hook::stop();
+        }
         if let Ok(old) = previous.parse::<Shortcut>() {
             let _ = app.global_shortcut().unregister(old);
         }
@@ -292,6 +294,9 @@ fn cmd_set_capture_shortcut(app: AppHandle, shortcut: String) -> Result<Shortcut
             std::fs::write(path, &shortcut)
         })();
         if let Err(error) = persist {
+            if printscreen_hook::should_use_windows_printscreen_hook(&shortcut) {
+                printscreen_hook::stop();
+            }
             if let Ok(new_shortcut) = shortcut.parse::<Shortcut>() {
                 let _ = app.global_shortcut().unregister(new_shortcut);
             }
@@ -299,27 +304,31 @@ fn cmd_set_capture_shortcut(app: AppHandle, shortcut: String) -> Result<Shortcut
             let _ = register_capture_shortcuts(&app);
             return Err(crate::localized!("ショートカット設定を保存できません: {error}", "Cannot save shortcut settings: {error}"));
         }
+    } else {
+        register_capture_shortcuts(&app)?;
     }
     cmd_get_capture_shortcut(app)
+}
+
+#[tauri::command]
+fn cmd_get_autostart() -> Result<bool, String> {
+    autostart::is_autostart_enabled()
+}
+
+#[tauri::command]
+fn cmd_set_autostart(enabled: bool) -> Result<bool, String> {
+    autostart::set_autostart_enabled(enabled)
 }
 
 fn trigger_capture(app: &AppHandle) {
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = if app_handle.state::<recording::RecordingState>().is_active() {
-            recording::cmd_recording_screenshot(app_handle.clone(), app_handle.state()).await.map(|_| ())
-        } else {
-            match cursor_capture::capture_pending(&app_handle).await {
-                Ok(true) => Ok(()),
-                Ok(false) => commands::cmd_start_capture(app_handle.clone()).await,
-                Err(error) => Err(error),
-            }
+        let result = match cursor_capture::capture_pending(&app_handle).await {
+            Ok(true) => Ok(()),
+            Ok(false) => commands::cmd_start_capture(app_handle.clone()).await,
+            Err(error) => Err(error),
         };
         if let Err(err) = result {
-            if app_handle.state::<recording::RecordingState>().is_active() {
-                let _ = app_handle.emit_to("recording", "recording-capture-error", err);
-                return;
-            }
             if let Some(window) = app_handle.get_webview_window("main") {
                 commands::force_raise_window(&window);
                 let _ = window.emit("capture-error", err);
@@ -339,6 +348,17 @@ fn register_capture_shortcuts(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let key = state.shortcut.lock().map_err(|e| e.to_string())?.clone();
     let shortcut = key.parse::<Shortcut>().map_err(|e| e.to_string())?;
+    if printscreen_hook::should_use_windows_printscreen_hook(&key) {
+        let _ = app.global_shortcut().unregister(shortcut);
+        let handle = app.clone();
+        let result = printscreen_hook::start(move || {
+            trigger_capture(&handle);
+        })
+        .map_err(|e| crate::localized!("ショートカット {key} を登録できません: {e}", "Cannot register shortcut {key}: {e}"));
+        *state.shortcut_warning.lock().map_err(|e| e.to_string())? = result.as_ref().err().cloned();
+        return result;
+    }
+    printscreen_hook::stop();
     if app.global_shortcut().is_registered(shortcut) {
         *state.shortcut_warning.lock().map_err(|e| e.to_string())? = None;
         return Ok(());
@@ -364,12 +384,6 @@ pub fn run() {
         Ok(options) => options,
         Err(error) => { eprintln!("{error}"); std::process::exit(2); }
     };
-    if args.first().is_some_and(|arg| arg == "--manual-studio-record-input") {
-        let result = args.get(1).ok_or_else(|| "Recorder output path is required".to_string())
-            .and_then(|path| markits::recording::run_helper(std::path::Path::new(path)));
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(2); }
-        return;
-    }
     let capture_requested = args.iter().any(|arg| arg == "--capture");
     let manual_studio = launch_session(&args);
     let startup_capture = args.iter().any(|arg| arg == "--capture") && manual_studio.is_none();
@@ -397,8 +411,6 @@ pub fn run() {
     let setup_single_instance = single_instance_guard.clone();
     tauri::Builder::default()
         .manage(StartupCapture(std::sync::atomic::AtomicBool::new(startup_capture)))
-        .manage(recording::RecordingState::default())
-        .manage(playback::PlaybackState::default())
         .manage(AppState {
             shortcut: Mutex::new(launch_capture_options.shortcut.clone().unwrap_or_else(read_shortcut)),
             launch_capture_options,
@@ -410,33 +422,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
-            playback::cmd_has_operations,
-            playback::cmd_playback,
-            playback::cmd_playback_cancel,
-            playback::cmd_playback_control,
-            playback::cmd_playback_wait_mode,
-            playback::cmd_playback_cursor_mode,
-            playback::cmd_playback_capture_wait,
-            playback::cmd_playback_status,
-            playback::cmd_playback_ready,
-            recording::cmd_recording_screenshot,
-            recording::cmd_recording_cursor_mode,
-            recording::cmd_recording_windows,
-            recording::cmd_recording_start,
-            recording::cmd_recording_start_from_image,
-            recording::cmd_recording_status,
-            recording::cmd_recording_pause,
-            recording::cmd_recording_finish,
-            recording::cmd_recording_cancel,
             commands::cmd_capture_screen,
             commands::cmd_start_capture,
-            commands::cmd_select_recording_window,
             cursor_capture::cmd_cursor_capture_supported,
             cursor_capture::cmd_arm_cursor_capture,
             cursor_capture::cmd_cursor_guide_status,
             cursor_capture::cmd_retry_cursor_capture_shortcut,
             cursor_capture::cmd_recover_cursor_capture,
             commands::cmd_overlay_ready,
+            commands::cmd_reveal_overlay,
             commands::cmd_finish_capture,
             commands::cmd_cancel_capture,
             commands::cmd_crop_and_load,
@@ -454,6 +448,8 @@ pub fn run() {
             cmd_set_ui_exploration_depth,
             cmd_get_capture_shortcut,
             cmd_set_capture_shortcut,
+            cmd_get_autostart,
+            cmd_set_autostart,
             cmd_manual_studio_session,
             cmd_take_startup_capture,
             cmd_manual_studio_complete,
@@ -464,15 +460,6 @@ pub fn run() {
                 if window.label() == "cursor-guide" {
                     api.prevent_close();
                     let _ = commands::cmd_cancel_capture(window.app_handle().clone());
-                    return;
-                }
-                if window.label() == "playback" {
-                    window.state::<playback::PlaybackState>().1.store(true, std::sync::atomic::Ordering::SeqCst);
-                    return;
-                }
-                if window.label() == "recording" {
-                    api.prevent_close();
-                    recording::cancel(window.app_handle());
                     return;
                 }
                 if window.label() == "main" {
@@ -559,7 +546,6 @@ pub fn run() {
                         }
                     }
                     "quit" => {
-                        recording::cancel(app);
                         app.exit(0);
                     }
                     _ => {}
@@ -599,8 +585,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(move |app, event| {
+        .run(move |_app, event| {
             let _keep_single_instance_alive = &single_instance_guard;
-            if matches!(event, tauri::RunEvent::Exit) { recording::shutdown(app); }
+            if matches!(event, tauri::RunEvent::Exit) {
+                printscreen_hook::stop();
+            }
         });
 }

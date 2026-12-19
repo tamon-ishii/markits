@@ -22,14 +22,17 @@ export class CaptureOverlay {
   private hoveredElement: DetectedUiElement | null = null;
   private onCompleteCallback?: (rect: CropRect | null, elements: DetectedUiElement[]) => void;
   private onCancelCallback?: () => void;
-  private onRecordCallback?: (window: DetectedUiElement, includeCursor: boolean) => void;
   private onCursorCallback?: (selection: CursorCaptureSelection) => void;
-  private recordingMode = false;
+  private onPaintedCallback?: () => void;
+
+  public setOnPainted(callback: () => void) {
+    this.onPaintedCallback = callback;
+  }
   private regionMode = false;
   private dragStart: { x: number; y: number } | null = null;
 
   private setRegionMode() {
-    this.setRecordingMode(false);
+    this.setWindowMode();
     this.regionMode = true;
     this.hoveredElement = null;
     this.hoverBoxEl.style.display = 'none';
@@ -76,7 +79,6 @@ export class CaptureOverlay {
   }
 
   private captureWindow(win: DetectedUiElement) {
-    if (this.recordingMode) { this.recordWindow(win); return; }
     if (this.includeCursor) {
       this.hide();
       this.onCursorCallback?.({ kind: 'window', window: win });
@@ -93,18 +95,17 @@ export class CaptureOverlay {
     } else { this.onCompleteCallback?.(null, this.uiElements); }
   }
 
-  private setRecordingMode(recording: boolean) {
+  private setWindowMode() {
     this.regionMode = false;
     this.dragStart = null;
     document.getElementById('btn-mode-region')?.classList.remove('btn-primary');
     document.getElementById('btn-mode-region')?.setAttribute('aria-pressed', 'false');
-    this.recordingMode = recording;
     this.overlayEl.style.cursor = 'default';
     const captureButton = document.getElementById('btn-mode-capture');
-    captureButton?.classList.toggle('btn-primary', !recording);
-    captureButton?.setAttribute('aria-pressed', String(!recording));
+    captureButton?.classList.add('btn-primary');
+    captureButton?.setAttribute('aria-pressed', 'true');
     this.updateCaptureHint();
-    (document.getElementById('btn-capture-fullscreen') as HTMLButtonElement).disabled = recording;
+    (document.getElementById('btn-capture-fullscreen') as HTMLButtonElement).disabled = false;
   }
 
   private setCursorIncluded(included: boolean) {
@@ -121,20 +122,10 @@ export class CaptureOverlay {
         : t('ドラッグして範囲を選択すると撮影します。');
       return;
     }
-    document.getElementById('ui-element-action-hint')!.textContent = this.recordingMode ? t('クリックで操作記録を開始') : this.includeCursor ? t('クリックで撮影対象を選択') : t('クリックで撮影');
-    document.querySelector('.overlay-hint')!.textContent = this.recordingMode
-      ? t`記録対象をクリックしてください。記録中は${key}キーで撮影できます。`
-      : this.includeCursor ? t`対象を選択後、カーソルを動かし、${key}キーをもう一度押して撮影します。`
+    document.getElementById('ui-element-action-hint')!.textContent = this.includeCursor ? t('クリックで撮影対象を選択') : t('クリックで撮影');
+    document.querySelector('.overlay-hint')!.textContent = this.includeCursor
+      ? t`対象を選択後、カーソルを動かし、${key}キーをもう一度押して撮影します。`
       : t('撮影するウィンドウをクリックしてください。');
-  }
-
-  private recordWindow(win: DetectedUiElement | null) {
-    if (!win?.window_id) {
-      alert(t('このウィンドウを特定できません。別のウィンドウを選択してください。'));
-      return;
-    }
-    this.hide();
-    this.onRecordCallback?.(win, this.includeCursor);
   }
 
   constructor() {
@@ -153,7 +144,7 @@ export class CaptureOverlay {
     this.overlayEl.addEventListener('mousedown', e => this.startRegion(e));
     window.addEventListener('mouseup', e => this.finishRegion(e));
     this.bgImgEl.addEventListener('dragstart', e => e.preventDefault());
-    document.getElementById('btn-mode-capture')?.addEventListener('click', () => this.setRecordingMode(false));
+    document.getElementById('btn-mode-capture')?.addEventListener('click', () => this.setWindowMode());
     document.getElementById('capture-include-cursor')?.addEventListener('change', event => this.setCursorIncluded((event.target as HTMLInputElement).checked));
     this.overlayEl.addEventListener('click', (e) => this.handleWindowClick(e));
     window.addEventListener('mousemove', (e) => this.handleMouseMove(e));
@@ -183,7 +174,6 @@ export class CaptureOverlay {
         if (this.regionMode) return;
         // Let focused buttons handle Enter without capturing the window first.
         if ((e.target as HTMLElement).closest('.overlay-toolbar, .ui-element-header')) return;
-        if (this.recordingMode) { this.recordWindow(this.hoveredElement); return; }
         if (this.hoveredElement && this.hoveredElement.width > 20 && this.hoveredElement.height > 20) {
           this.captureWindow(this.hoveredElement);
         }
@@ -197,9 +187,7 @@ export class CaptureOverlay {
     uiElements: DetectedUiElement[] = [],
     onComplete: (rect: CropRect | null, elements: DetectedUiElement[]) => void,
     onCancel?: () => void,
-    onRecord?: (window: DetectedUiElement, includeCursor: boolean) => void,
     onCursor?: (selection: CursorCaptureSelection) => void,
-    recordingMode = false,
     captureShortcut = 'Control+Shift+E',
     includeCursor = false
   ) {
@@ -207,11 +195,10 @@ export class CaptureOverlay {
     this.uiElements = uiElements;
     this.onCompleteCallback = onComplete;
     this.onCancelCallback = onCancel;
-    this.onRecordCallback = onRecord;
     this.onCursorCallback = onCursor;
     this.captureShortcut = captureShortcut;
     this.setCursorIncluded(includeCursor);
-    this.setRecordingMode(recordingMode);
+    this.setRegionMode();
     this.hoveredElement = null;
 
     this.hoverBoxEl.style.display = 'none';
@@ -222,6 +209,7 @@ export class CaptureOverlay {
       // Entire screen dimmed gray initially
       this.updateDimming(null);
       this.overlayEl.style.opacity = '1';
+      this.onPaintedCallback?.();
     };
 
     if (this.bgImgEl.complete && this.bgImgEl.naturalWidth > 0) {

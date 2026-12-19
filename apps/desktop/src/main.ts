@@ -1,9 +1,6 @@
 import { t, getLocale, initializeI18n, saveLocale } from './i18n.ts';
 import { AnnotationEditor } from './editor.ts';
-import { showRecordingControls } from './recording.ts';
-import { showPlaybackControls } from './playback.ts';
 import { showCursorGuide } from './cursor-guide.ts';
-import { groupHistory } from './history-groups.ts';
 import { CaptureOverlay, CropRect } from './overlay.ts';
 import { CapturedImage, LoadedImageResult, DetectedUiElement } from './types.ts';
 
@@ -16,7 +13,6 @@ interface HistoryItem {
   file_path: string;
   thumbnail_data_url: string;
   has_annotations: boolean;
-  operation_group?: string | null;
   is_cropped?: boolean;
 }
 interface ManualStudioSession { input: string; output: string }
@@ -62,19 +58,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     showCursorGuide(invokeTauri);
     return;
   }
-  if (windowLabel === 'playback') {
-    showPlaybackControls(invokeTauri);
-    return;
-  }
-  if (windowLabel === 'recording') {
-    showRecordingControls(invokeTauri);
-    return;
-  }
 
   // Dedicated Fullscreen Snipping Overlay Mode
   if (windowLabel === 'overlay') {
+    document.documentElement.classList.add('overlay-mode');
     document.body.classList.add('overlay-mode');
     const overlay = new CaptureOverlay();
+    if (isTauri) {
+      overlay.setOnPainted(() => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            void invokeTauri('cmd_reveal_overlay').catch(() => {});
+          });
+        });
+      });
+    }
 
     if (isTauri) {
       const { listen } = await import('@tauri-apps/api/event');
@@ -114,20 +112,6 @@ document.addEventListener('DOMContentLoaded', async () => {
               console.warn('Failed to cancel capture:', err);
             }
           },
-          async (win: DetectedUiElement, includeCursor: boolean) => {
-            try {
-              const identity = win.window_id!;
-              const nativeId = identity.startsWith('hwnd:')
-                ? `0x${BigInt.asUintN(32, BigInt(identity.slice(5))).toString(16)}`
-                : `0x${BigInt(identity).toString(16)}`;
-              await invokeTauri('cmd_cancel_capture');
-              await invokeTauri('cmd_recording_start', { windowId: nativeId, includeCursor });
-            } catch (error) {
-              await invokeTauri('cmd_cancel_capture').catch(() => {});
-              const { emitTo } = await import('@tauri-apps/api/event');
-              await emitTo('main', 'capture-error', t`操作記録を開始できませんでした: ${error}`);
-            }
-          },
           async selection => {
             try {
               const target = selection.kind === 'window'
@@ -142,7 +126,6 @@ document.addEventListener('DOMContentLoaded', async () => {
               });
             }
           },
-          captured.recording_mode ?? false,
           captured.capture_shortcut ?? 'Control+Shift+E',
           captured.include_cursor ?? false
         );
@@ -188,21 +171,72 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   type ShortcutStatus = { shortcut: string; warning: string | null };
-  if (isTauri && shortcutSelect) {
-    const showShortcutStatus = (status: ShortcutStatus) => {
-      shortcutSelect.value = status.shortcut;
-      if (shortcutStatus) shortcutStatus.textContent = status.warning ?? '';
-    };
-    invokeTauri<ShortcutStatus>('cmd_get_capture_shortcut').then(showShortcutStatus)
-      .catch((error) => { if (shortcutStatus) shortcutStatus.textContent = String(error); });
-    document.getElementById('capture-shortcut-apply')?.addEventListener('click', async () => {
+  const autostartInput = document.getElementById('autostart-enabled') as HTMLInputElement | null;
+  const autostartStatus = document.getElementById('autostart-status');
+  if (isTauri && autostartInput) {
+    invokeTauri<boolean>('cmd_get_autostart').then((enabled) => {
+      autostartInput.checked = enabled;
+      autostartInput.disabled = false;
+    }).catch((error) => {
+      if (autostartStatus) autostartStatus.textContent = String(error);
+    });
+    autostartInput.addEventListener('change', async () => {
+      const target = autostartInput.checked;
+      autostartInput.disabled = true;
       try {
-        showShortcutStatus(await invokeTauri<ShortcutStatus>('cmd_set_capture_shortcut', { shortcut: shortcutSelect.value }));
+        const applied = await invokeTauri<boolean>('cmd_set_autostart', { enabled: target });
+        autostartInput.checked = applied;
+        if (autostartStatus) {
+          autostartStatus.textContent = applied
+            ? t('PC起動時のトレイ常駐をオンにしました。')
+            : t('PC起動時のトレイ常駐をオフにしました。');
+        }
+      } catch (error) {
+        autostartInput.checked = !target;
+        if (autostartStatus) autostartStatus.textContent = String(error);
+      } finally {
+        autostartInput.disabled = false;
+      }
+    });
+  }
+
+  if (isTauri && shortcutSelect) {
+    const printScreenToggle = document.getElementById('printscreen-enabled') as HTMLInputElement | null;
+    const applyBtn = document.getElementById('capture-shortcut-apply') as HTMLButtonElement | null;
+
+    const showShortcutStatus = (status: ShortcutStatus, message?: string) => {
+      const isPrintScreen = status.shortcut === 'PrintScreen';
+      shortcutSelect.value = status.shortcut;
+      if (printScreenToggle) {
+        printScreenToggle.checked = isPrintScreen;
+        printScreenToggle.disabled = false;
+      }
+      if (shortcutStatus) shortcutStatus.textContent = message ?? status.warning ?? '';
+    };
+    const applyShortcut = async (shortcut: string) => {
+      if (printScreenToggle) printScreenToggle.disabled = true;
+      if (applyBtn) applyBtn.disabled = true;
+      try {
+        const status = await invokeTauri<ShortcutStatus>('cmd_set_capture_shortcut', { shortcut });
+        showShortcutStatus(status, status.warning ?? t('撮影ショートカットを保存しました。'));
       } catch (error) {
         if (shortcutStatus) shortcutStatus.textContent = String(error);
         const current = await invokeTauri<ShortcutStatus>('cmd_get_capture_shortcut');
-        shortcutSelect.value = current.shortcut;
+        showShortcutStatus(current, String(error));
+      } finally {
+        if (printScreenToggle) printScreenToggle.disabled = false;
+        if (applyBtn) applyBtn.disabled = false;
       }
+    };
+
+    invokeTauri<ShortcutStatus>('cmd_get_capture_shortcut').then((status) => showShortcutStatus(status))
+      .catch((error) => { if (shortcutStatus) shortcutStatus.textContent = String(error); });
+
+    printScreenToggle?.addEventListener('change', () => {
+      void applyShortcut(printScreenToggle.checked ? 'PrintScreen' : 'Control+Shift+E');
+    });
+    applyBtn?.addEventListener('click', () => {
+      void applyShortcut(shortcutSelect.value);
     });
   }
 
@@ -382,9 +416,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       historyGrid.innerHTML = '';
-      for (const group of groupHistory(items)) {
-        const item = group[0];
-        let selectedItem = item;
+      for (const item of items) {
         const card = document.createElement('div');
         card.className = 'history-card';
         card.innerHTML = t`
@@ -406,26 +438,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             </div>
           </div>
         `;
-        if (item.operation_group) {
-          const thumbWrap = card.querySelector('.history-thumb-wrap')!;
-          thumbWrap.classList.add('history-operation-thumbnails');
-          thumbWrap.replaceChildren();
-          group.forEach((frame, index) => {
-            const button = document.createElement('button');
-            button.className = 'history-frame';
-            button.title = t`スクリーンショット ${index + 1} を編集`;
-            const thumbnail = document.createElement('img');
-            thumbnail.src = frame.thumbnail_data_url; thumbnail.alt = t`スクリーンショット ${index + 1}`;
-            button.append(thumbnail);
-            button.addEventListener('click', () => { selectedItem = frame; });
-            thumbWrap.append(button);
-          });
-        }
 
         // Card Click -> Open and re-edit in Editor
         card.addEventListener('click', async () => {
           try {
-            const loaded = await invokeTauri<LoadedImageResult>('cmd_load_history_item', { id: selectedItem.id });
+            const loaded = await invokeTauri<LoadedImageResult>('cmd_load_history_item', { id: item.id });
 
             editor.setBackgroundImage(
               loaded.image_data_url,
@@ -450,7 +467,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               editor.restoreCropState(null, loaded.crop_info);
             }
 
-            currentHistoryId = selectedItem.id;
+            currentHistoryId = item.id;
             editor.markClean();
             await switchView('editor');
             if (loaded.ui_elements?.length) setUiStatus('ready', t`保存済み UIMap ${loaded.ui_elements.length} 要素 · 位置の再確認を推奨`);
@@ -468,7 +485,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           copyBtn.setAttribute('aria-label', t('コピー中…'));
           copyBtn.setAttribute('aria-busy', 'true');
           try {
-            const loaded = await invokeTauri<LoadedImageResult>('cmd_load_history_item', { id: selectedItem.id });
+            const loaded = await invokeTauri<LoadedImageResult>('cmd_load_history_item', { id: item.id });
             await invokeTauri('cmd_copy_to_clipboard', {
               backgroundDataUrl: loaded.image_data_url,
               sceneJson: loaded.annotations_json ?? JSON.stringify({
@@ -494,9 +511,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const delBtn = card.querySelector('.btn-delete-history') as HTMLButtonElement;
         delBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
-          if (confirm(t`このキャプチャ履歴${group.length > 1 ? t`（${group.length} 枚）` : ''}を削除しますか？`)) {
+          if (confirm(t('このキャプチャ履歴を削除しますか？'))) {
             try {
-              for (const frame of group) await invokeTauri('cmd_delete_history_item', { id: frame.id });
+              await invokeTauri('cmd_delete_history_item', { id: item.id });
               await loadHistory();
             } catch (err: any) {
               alert(t`削除エラー: ${err?.message ?? err}`);

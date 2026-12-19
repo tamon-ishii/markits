@@ -531,5 +531,12 @@
   "設計図": "Blueprint",
   "ステータス種別": "Status Kind",
   "スタンプサイズ": "Stamp Size",
-  "カスタム表記（空欄で自動px計測）": "Custom label (blank = auto px)"
+  "カスタム表記（空欄で自動px計測）": "Custom label (blank = auto px)",
+  "PC起動時にトレイへ常駐する": "Start in system tray on login",
+  "オフにすると自動起動の登録をすぐ解除します。": "Unchecking immediately removes the startup entry.",
+  "PrintScreen キーで撮影する": "Capture with PrintScreen key",
+  "その他のショートカット": "Other shortcut",
+  "PC起動時のトレイ常駐をオンにしました。": "Tray autostart enabled.",
+  "PC起動時のトレイ常駐をオフにしました。": "Tray autostart disabled.",
+  "撮影ショートカットを保存しました。": "Capture shortcut saved."
 }

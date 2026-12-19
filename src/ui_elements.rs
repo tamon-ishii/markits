@@ -1,18 +1,49 @@
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 pub const DEFAULT_CAPTURE_DEPTH: usize = 64;
-std::thread_local! {
-    static CAPTURE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(DEFAULT_CAPTURE_DEPTH) };
+pub const DEFAULT_EXPLORATION_DEPTH: usize = if cfg!(target_os = "linux") { 32 } else { 64 };
+pub const MAX_EXPLORATION_DEPTH: usize = 128;
+
+static EXPLORATION_DEPTH: AtomicUsize = AtomicUsize::new(DEFAULT_EXPLORATION_DEPTH);
+
+pub fn exploration_depth() -> usize {
+    EXPLORATION_DEPTH.load(Ordering::Relaxed)
 }
-pub fn capture_depth() -> usize { CAPTURE_DEPTH.with(std::cell::Cell::get) }
-pub struct CaptureDepthScope { previous: usize }
+
+pub fn validate_exploration_depth(depth: usize) -> Result<(), String> {
+    if (1..=MAX_EXPLORATION_DEPTH).contains(&depth) {
+        Ok(())
+    } else {
+        Err(format!("UI探索階層の深さは1〜{MAX_EXPLORATION_DEPTH}で指定してください"))
+    }
+}
+
+pub fn set_exploration_depth(depth: usize) -> Result<(), String> {
+    validate_exploration_depth(depth)?;
+    EXPLORATION_DEPTH.store(depth, Ordering::Relaxed);
+    Ok(())
+}
+
+std::thread_local! {
+    static CAPTURE_DEPTH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+pub fn capture_depth() -> usize {
+    CAPTURE_DEPTH.with(std::cell::Cell::get).unwrap_or_else(exploration_depth)
+}
+pub struct CaptureDepthScope { previous: Option<usize> }
 impl Drop for CaptureDepthScope {
     fn drop(&mut self) { CAPTURE_DEPTH.with(|value| value.set(self.previous)); }
 }
 /// Apply a request's project setting without affecting other projects/threads.
 pub fn capture_depth_scope(depth: usize) -> CaptureDepthScope {
-    let previous = CAPTURE_DEPTH.with(|value| value.replace(depth.clamp(1, 128)));
+    let previous = CAPTURE_DEPTH.with(|value| value.replace(Some(depth.clamp(1, MAX_EXPLORATION_DEPTH))));
     CaptureDepthScope { previous }
 }
+
+#[cfg(target_os = "windows")]
+#[path = "windows_desktop_enum.rs"]
+mod windows_capture;
 #[cfg(not(target_os = "linux"))]
 use xa11y::{App, AppExt, Element, Rect, Role};
 
@@ -68,7 +99,14 @@ pub fn scale_ui_elements(
     }
 }
 
+/// Collect native desktop windows in stacking order without requiring accessibility support.
+#[cfg(target_os = "windows")]
+pub fn capture_desktop_windows(screen_origin_x: i32, screen_origin_y: i32) -> Vec<DetectedUiElement> {
+    windows_capture::capture_windows(screen_origin_x, screen_origin_y)
+}
+
 /// Collect top-level windows across the desktop (super fast, ~5ms).
+#[cfg(not(target_os = "windows"))]
 pub fn capture_desktop_windows(screen_origin_x: i32, screen_origin_y: i32) -> Vec<DetectedUiElement> {
     let mut elements = Vec::new();
     let current_pid = std::process::id();

@@ -412,7 +412,6 @@ export interface DetectedUiElement {
 export interface CapturedImage {
   include_cursor?: boolean;
   capture_shortcut?: string;
-  recording_mode?: boolean;
   width: number;
   height: number;
   data_url: string;

@@ -69,15 +69,10 @@ pub async fn cmd_start_capture(app: tauri::AppHandle) -> Result<(), String> {
         app.state::<crate::AppState>().capture_generation.fetch_add(1, Ordering::SeqCst);
         return crate::cursor_capture::cmd_arm_cursor_capture(app, crate::cursor_capture::CursorCaptureTarget::UnderCursor).await;
     }
-    start_window_selection(app, false).await
+    start_window_selection(app).await
 }
 
-#[tauri::command]
-pub async fn cmd_select_recording_window(app: tauri::AppHandle) -> Result<(), String> {
-    start_window_selection(app, true).await
-}
-
-async fn start_window_selection(app: tauri::AppHandle, recording_mode: bool) -> Result<(), String> {
+async fn start_window_selection(app: tauri::AppHandle) -> Result<(), String> {
     app.state::<crate::AppState>().capture_ready_for_editing.store(false, Ordering::SeqCst);
     crate::cursor_capture::cancel(&app);
     let generation = app
@@ -129,26 +124,48 @@ async fn start_window_selection(app: tauri::AppHandle, recording_mode: bool) -> 
         }
     };
 
-    captured.recording_mode = recording_mode;
     captured.include_cursor = app.state::<crate::AppState>().launch_capture_options.include_cursor;
     #[cfg(target_os = "windows")]
-    if let Some(overlay) = app.get_webview_window("overlay") {
+    let overlay_bounds = if let Some(overlay) = app.get_webview_window("overlay") {
+        set_overlay_window_alpha(&overlay, 0);
+        let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
         let monitors = overlay.available_monitors().map_err(|e| e.to_string())?;
-        if let (Some(left), Some(top)) = (monitors.iter().map(|m| m.position().x).min(), monitors.iter().map(|m| m.position().y).min()) {
-            overlay.set_fullscreen(false).map_err(|e| e.to_string())?;
-            overlay.set_position(tauri::PhysicalPosition::new(left, top)).map_err(|e| e.to_string())?;
-            overlay.set_size(tauri::PhysicalSize::new(captured.width, captured.height)).map_err(|e| e.to_string())?;
-        }
-    }
+        monitors
+            .iter()
+            .map(|m| m.position().x)
+            .min()
+            .zip(monitors.iter().map(|m| m.position().y).min())
+            .map(|(left, top)| (left, top, captured.width as i32, captured.height as i32))
+    } else {
+        None
+    };
     captured.capture_shortcut = Some(app.state::<crate::AppState>().shortcut.lock().map_err(|e| e.to_string())?.clone());
     if let Some(overlay_win) = app.get_webview_window("overlay") {
         let state = app.state::<crate::AppState>();
         *state.pending_capture.lock().map_err(|e| e.to_string())? = Some(captured);
         // WebView2 can suspend JavaScript/image decoding in a hidden window.
-        // Present it before sending the payload instead of waiting for a hidden
-        // webview to acknowledge decoding before it is allowed to become visible.
+        // Present it at alpha=0 on Windows so WebView2 wakes up and decodes
+        // without flashing a white frame before the screenshot is painted.
+        set_overlay_window_alpha(&overlay_win, 0);
         overlay_win.set_ignore_cursor_events(false).map_err(|e| e.to_string())?;
         show_overlay_window(&overlay_win);
+        #[cfg(target_os = "windows")]
+        if let Some((left, top, width, height)) = overlay_bounds {
+            let win_for_bounds = overlay_win.clone();
+            let _ = overlay_win.run_on_main_thread(move || {
+                configure_borderless_overlay_bounds(&win_for_bounds, left, top, width, height);
+            });
+        }
+        let fallback_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            if fallback_app.state::<crate::AppState>().capture_generation.load(Ordering::SeqCst) == generation
+                && let Some(win) = fallback_app.get_webview_window("overlay")
+                && win.is_visible().unwrap_or(false)
+            {
+                set_overlay_window_alpha(&win, 255);
+            }
+        });
         if *state.overlay_ready.lock().map_err(|e| e.to_string())? {
             if let Some(capture) = state
                 .pending_capture
@@ -227,64 +244,6 @@ fn local_snap_elements(elements: Vec<crate::ui_elements::DetectedUiElement>, cro
         }
         elements
     } else { elements }
-}
-
-/// Capture UI data with each recorded frame, rather than scanning the final
-/// window state when the recording is saved. Share the normal capture scan slot.
-pub(crate) fn attach_window_snap_metadata(png: Vec<u8>, window_id: &str) -> Result<Vec<u8>, String> {
-    let _timing = crate::playback_trace::Span::new("snapshot.ui_metadata");
-    if metadata::extract_ui_elements(&png).map_err(|e| e.to_string())?.is_some() {
-        return Ok(png);
-    }
-    let target_json = match metadata::extract_text_chunk(&png, metadata::MARKITS_CAPTURE_TARGET_KEYWORD)
-        .map_err(|e| e.to_string())? {
-        Some(json) => json,
-        None => serde_json::to_string(&markits::semantic_target::window_context(window_id)?)
-            .map_err(|e| e.to_string())?,
-    };
-    let target: crate::ui_elements::DetectedUiElement = serde_json::from_str(&target_json).map_err(|e| e.to_string())?;
-    let mut elements = vec![target.clone()];
-    let slot_timing = crate::playback_trace::Span::new("snapshot.ui_scan_slot");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let acquired = loop {
-        if DETAIL_SCAN_RUNNING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() { break true; }
-        if Instant::now() >= deadline { break false; }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    drop(slot_timing);
-    if acquired {
-        let guard = DetailScanGuard;
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let scan = std::thread::Builder::new().name("recording-ui-scan".into()).spawn(move || {
-            let _guard = guard;
-            let collected = crate::ui_elements::capture_desktop_detailed_elements_for_window(0, 0, &target);
-            let _ = sender.send(collected);
-        });
-        if scan.is_ok() {
-            let _timing = crate::playback_trace::Span::new("snapshot.ui_scan_result");
-            match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(collected) if !collected.is_empty() => elements = collected,
-                result => eprintln!("Recorded frame UI scan unavailable: {result:?}"),
-            }
-        }
-    } else {
-        eprintln!("Recorded frame UI scan skipped: another UI scan is still running");
-    }
-    embed_snapshot_ui_metadata(&png, &target_json, elements)
-}
-
-fn embed_snapshot_ui_metadata(png: &[u8], target_json: &str, elements: Vec<crate::ui_elements::DetectedUiElement>) -> Result<Vec<u8>, String> {
-    let _timing = crate::playback_trace::Span::new("snapshot.embed_ui_metadata");
-    let target: crate::ui_elements::DetectedUiElement = serde_json::from_str(target_json).map_err(|e| e.to_string())?;
-    if !target.x.is_finite() || !target.y.is_finite() || !target.width.is_finite() || !target.height.is_finite()
-        || target.width <= 0.0 || target.height <= 0.0 {
-        return Err("Invalid snapshot window bounds".into());
-    }
-    let dimensions = image::load_from_memory(png).map_err(|e| e.to_string())?.dimensions();
-    let elements = local_snap_elements(elements, Some((target.x, target.y, target.width, target.height)), dimensions);
-    let png = metadata::embed_text_chunk(png, metadata::MARKITS_CAPTURE_TARGET_KEYWORD, target_json)
-        .map_err(|e| e.to_string())?;
-    metadata::embed_ui_elements(&png, &elements).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -585,9 +544,6 @@ pub fn cmd_cancel_capture(app: tauri::AppHandle) -> Result<(), String> {
         app.exit(0);
         return Ok(());
     }
-    if let Some(main_win) = app.get_webview_window("main") {
-        force_raise_window(&main_win);
-    }
     Ok(())
 }
 
@@ -662,6 +618,95 @@ pub fn force_raise_window(window: &tauri::WebviewWindow) {
     crate::ui_elements::activate_x11_window(Some("Markits ver"));
 }
 
+#[tauri::command]
+pub fn cmd_reveal_overlay(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        set_overlay_window_alpha(&overlay, 255);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn configure_borderless_overlay_bounds(
+    window: &tauri::WebviewWindow,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SetWindowLongPtrW, SetWindowPos, WS_BORDER, WS_CAPTION,
+        WS_DLGFRAME, WS_POPUP, WS_THICKFRAME,
+    };
+    if let Ok(hwnd) = window.hwnd() {
+        let hwnd = hwnd.0;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            let borderless =
+                (style & !(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)) | WS_POPUP;
+            if borderless != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, borderless as isize);
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                left,
+                top,
+                width,
+                height,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE,
+            );
+            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut cr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut client_origin = POINT { x: 0, y: 0 };
+            if GetWindowRect(hwnd, &mut wr) != 0
+                && GetClientRect(hwnd, &mut cr) != 0
+                && ClientToScreen(hwnd, &mut client_origin) != 0
+            {
+                let inset_left = client_origin.x - wr.left;
+                let inset_top = client_origin.y - wr.top;
+                let extra_w = (wr.right - wr.left) - cr.right;
+                let extra_h = (wr.bottom - wr.top) - cr.bottom;
+                if inset_left != 0 || inset_top != 0 || extra_w != 0 || extra_h != 0 {
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        left - inset_left,
+                        top - inset_top,
+                        width + extra_w,
+                        height + extra_h,
+                        SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn set_overlay_window_alpha(window: &tauri::WebviewWindow, alpha: u8) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        WS_EX_LAYERED,
+    };
+    if let Ok(hwnd) = window.hwnd() {
+        let hwnd = hwnd.0;
+        unsafe {
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (ex_style as u32 & WS_EX_LAYERED) == 0 {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED as isize);
+            }
+            SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_overlay_window_alpha(_window: &tauri::WebviewWindow, _alpha: u8) {}
+
 pub fn show_overlay_window(window: &tauri::WebviewWindow) {
     let was_minimized = window.is_minimized().unwrap_or(false);
     let _ = window.show();
@@ -706,14 +751,7 @@ pub async fn cmd_crop_and_load(
     let rgba = dynamic_img.to_rgba8();
     let cropped =
         capture::crop_rgba_image(&rgba, x, y, width, height).map_err(|e| e.to_string())?;
-    let mut captured = capture::rgba_to_captured_image(&cropped).map_err(|e| e.to_string())?;
-    if let Some(saved) = crate::playback::extract(&png_bytes)? {
-        captured.raw_png = metadata::embed_text_chunk(&captured.raw_png, crate::playback::OPERATIONS_KEY, &serde_json::to_string(&saved).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        if let Some(group) = metadata::extract_text_chunk(&png_bytes, crate::playback::GROUP_KEY).map_err(|e| e.to_string())? {
-            captured.raw_png = metadata::embed_text_chunk(&captured.raw_png, crate::playback::GROUP_KEY, &group).map_err(|e| e.to_string())?;
-        }
-        captured.data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&captured.raw_png));
-    }
+    let captured = capture::rgba_to_captured_image(&cropped).map_err(|e| e.to_string())?;
 
     let cropped_elements = ui_elements.clone().map(|elements| {
         crate::ui_elements::filter_elements_for_crop(
@@ -915,14 +953,10 @@ pub fn cmd_compose_and_save(
             if let Some(elements) = base_ui {
                 base = metadata::embed_ui_elements(&base, &elements).map_err(|e| e.to_string())?;
             }
-            base = crate::playback::copy_metadata(&base, &original_base).map_err(|e| e.to_string())?;
-            final_png = crate::playback::copy_metadata(&final_png, &original_base).map_err(|e| e.to_string())?;
             final_png = metadata::embed_text_chunk(&final_png, "markits:base_image",
                 &format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(base)))
                 .map_err(|e| e.to_string())?;
         }
-        // Prefer current capture/playback identity over an older crop base.
-        final_png = crate::playback::copy_metadata(&final_png, &bg_bytes).map_err(|e| e.to_string())?;
     }
 
     let output = crate::image_export::encode(&final_png, &output_format)?;
@@ -1072,49 +1106,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recorded_frames_keep_individual_snap_maps_through_history_and_export() {
-        let target = crate::ui_elements::DetectedUiElement { role: "window".into(), name: Some("Recorder target".into()),
-            window_id: Some("hwnd:0x123".into()), pid: Some(42), x: -320.0, y: 200.0, width: 320.0, height: 240.0 };
-        let target_json = serde_json::to_string(&target).unwrap();
-        let original = decode_data_url(&create_test_bg_data_url(640, 480)).unwrap();
-        let mut pictures = Vec::new();
-        for (name, x) in [("First frame", -280.0), ("Second frame", -240.0)] {
-            let button = crate::ui_elements::DetectedUiElement { role: "button".into(), name: Some(name.into()),
-                window_id: None, pid: None, x, y: 260.0, width: 80.0, height: 30.0 };
-            let tagged = embed_snapshot_ui_metadata(&original, &target_json, vec![target.clone(), button]).unwrap();
-            // Already tagged snapshots must not rescan a later window state.
-            assert_eq!(attach_window_snap_metadata(tagged.clone(), "not-a-live-window").unwrap(), tagged);
-            pictures.push(tagged);
-        }
-        let recording = crate::playback::SavedRecording { capture_area: None, window_id: "0x123".into(), pid: 42,
-            recording: markits::recording::OperationRecording { version: 1, window: "Recorder target".into(),
-                bounds: [-320, 200, 320, 240], events: vec![] } };
-        let saved = crate::playback::save_snapshots(&recording, pictures).unwrap();
-        struct Cleanup(Vec<String>);
-        impl Drop for Cleanup {
-            fn drop(&mut self) { for id in &self.0 { let _ = history::delete_history_item(id); } }
-        }
-        let _cleanup = Cleanup(saved.iter().map(|frame| frame.history_id.clone().unwrap()).collect());
-        for (index, frame) in saved.iter().enumerate() {
-            let reloaded = history::load_history_item(frame.history_id.as_ref().unwrap()).unwrap();
-            assert_eq!(frame.ui_elements, reloaded.ui_elements);
-            let elements = reloaded.ui_elements.as_ref().unwrap();
-            assert_eq!(elements.len(), 1);
-            assert_eq!(elements[0].name.as_deref(), Some(if index == 0 { "First frame" } else { "Second frame" }));
-            assert_eq!((elements[0].x, elements[0].y, elements[0].width, elements[0].height),
-                (80.0 + index as f64 * 80.0, 120.0, 160.0, 60.0));
-            let bytes = decode_data_url(&reloaded.image_data_url).unwrap();
-            assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgba8(), image::load_from_memory(&original).unwrap().to_rgba8());
-            assert_eq!(metadata::extract_text_chunk(&bytes, metadata::MARKITS_CAPTURE_TARGET_KEYWORD).unwrap().as_deref(), Some(target_json.as_str()));
-            let export = metadata::embed_metadata(&original, Some(r#"{"canvas":{"width":640,"height":480},"annotations":[]}"#), Some(elements), None).unwrap();
-            let export = metadata::embed_text_chunk(&export, metadata::MARKITS_SOURCE_KEYWORD, &reloaded.image_data_url).unwrap();
-            let exported = metadata::load_image_with_metadata(&export).unwrap();
-            assert_eq!(exported.ui_elements.as_ref(), Some(elements));
-            assert_eq!(metadata::extract_ui_elements(&decode_data_url(&exported.image_data_url).unwrap()).unwrap().as_ref(), Some(elements));
-        }
-    }
-
-    #[test]
     fn cursor_capture_recovers_scan_target_and_translates_scaled_snap_positions() {
         let target = crate::ui_elements::DetectedUiElement { role: "window".into(), name: Some("Target".into()),
             window_id: Some("hwnd:0x123".into()), pid: Some(42), x: 100.0, y: 200.0, width: 320.0, height: 240.0 };
@@ -1237,7 +1228,7 @@ mod tests {
     fn file_exports_strip_originals_and_operations_in_all_formats() {
         let bg = create_test_bg_data_url(40, 30);
         let png = decode_data_url(&bg).unwrap();
-        let png = metadata::embed_text_chunk(&png, crate::playback::OPERATIONS_KEY, "private recorded operations").unwrap();
+        let png = metadata::embed_text_chunk(&png, "markits:operations", "private recorded operations").unwrap();
         let png = metadata::embed_text_chunk(&png, metadata::MARKITS_UI_ELEMENTS_KEYWORD, "[]").unwrap();
         let bg = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
         let scene = r#"{"canvas":{"width":40,"height":30},"annotations":[{"type":"mosaic","target":[5,5,20,10]},{"type":"rect","target":[10,10,20,10]}]}"#;
@@ -1259,7 +1250,7 @@ mod tests {
             assert!(loaded.ui_elements.is_none());
             assert!(loaded.crop_info.is_none());
             assert!(loaded.base_image_data_url.is_none());
-            assert!(!crate::playback::extract(&decode_data_url(&loaded.image_data_url).unwrap()).unwrap().is_some());
+            assert!(metadata::extract_text_chunk(&decode_data_url(&loaded.image_data_url).unwrap(), "markits:operations").unwrap().is_none());
             fs::remove_file(path).unwrap();
         }
     }

@@ -32,7 +32,6 @@ fn source(path: &Path) {
         &[UiElement::new("button", "Open", 70.0, 40.0, 40.0, 20.0)],
     )
     .unwrap();
-    let png=metadata::embed_text_chunk(&png,markits::recording_metadata::OPERATIONS_KEY,r#"{"recording":{"version":1,"window":"Test","bounds":[0,0,160,100],"events":[]},"window_id":"0x123","pid":42}"#).unwrap();
     fs::write(path, png).unwrap();
 }
 
@@ -60,11 +59,6 @@ fn editable_crop_reopens_with_unpainted_background_and_translated_targets() {
     let loaded = metadata::load_image_with_metadata(&png).unwrap();
     assert!(loaded.crop_info.is_some());
     assert!(loaded.base_image_data_url.is_some());
-    assert!(
-        metadata::extract_text_chunk(&png, markits::recording_metadata::OPERATIONS_KEY)
-            .unwrap()
-            .is_some()
-    );
     let json = loaded.annotations_json.unwrap();
     let scene = markits::Scene::from_json(&json).unwrap();
     let crop = loaded.crop_info.unwrap();
@@ -149,11 +143,6 @@ fn lossless_formats_roundtrip_editing_payload_and_flatten_on_export() {
         ok(cli(&["export", path(&encoded), "-o", path(&flattened)]));
         let flat = fs::read(flattened).unwrap();
         assert!(raster::extract_png_uimap(&flat).is_none());
-        assert!(
-            metadata::extract_text_chunk(&flat, markits::recording_metadata::OPERATIONS_KEY)
-                .unwrap()
-                .is_none()
-        );
     }
 }
 
@@ -177,14 +166,7 @@ fn history_roundtrip_uses_desktop_format_and_rejects_traversal() {
     assert!(String::from_utf8_lossy(&listing.stdout).contains(id));
     let output = dir.path().join("loaded.png");
     ok(run(&["history", "load", id, "-o", path(&output)]));
-    assert!(
-        metadata::extract_text_chunk(
-            &fs::read(output).unwrap(),
-            markits::recording_metadata::OPERATIONS_KEY
-        )
-        .unwrap()
-        .is_some()
-    );
+    assert!(raster::extract_png_uimap(&fs::read(output).unwrap()).is_some());
     assert!(!run(&["history", "delete", "../source"]).status.success());
     assert!(input.exists());
     ok(run(&["history", "delete", id]));
@@ -192,23 +174,6 @@ fn history_roundtrip_uses_desktop_format_and_rejects_traversal() {
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&listing.stdout).unwrap(),
         serde_json::json!([])
-    );
-}
-
-#[test]
-fn replay_dry_run_reads_json_and_embedded_operations_without_desktop_access() {
-    let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("source.png");
-    source(&input);
-    ok(cli(&["replay", path(&input), "--dry-run"]));
-    let recording = dir.path().join("recording.json");
-    fs::write(&recording,r#"{"version":1,"window":"Absent","bounds":[0,0,160,100],"events":[{"kind":"key","elapsed_ms":0,"value":"Control+S"},{"kind":"screenshot","elapsed_ms":20}]}"#).unwrap();
-    ok(cli(&["replay", path(&recording), "--dry-run"]));
-    fs::write(&recording,r#"{"version":1,"window":"Absent","bounds":[0,0,160,100],"events":[{"kind":"click","elapsed_ms":0,"x":999,"y":5}]}"#).unwrap();
-    assert!(
-        !cli(&["replay", path(&recording), "--dry-run"])
-            .status
-            .success()
     );
     assert!(!cli(&["capture", "--ui-depth", "129"]).status.success());
 }

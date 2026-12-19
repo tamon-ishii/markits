@@ -116,11 +116,6 @@ pub fn save_or_update_history_item(
     // Embed annotations, UI elements, and crop_info if present
     let final_bytes =
         metadata::embed_metadata(png_bytes, annotations_json, ui_elements, crop_info)?;
-    let final_bytes = if let Some(base) = base_png_bytes {
-        crate::recording_metadata::copy_metadata(&final_bytes, base)?
-    } else {
-        final_bytes
-    };
 
     fs::write(&file_path, &final_bytes)?;
 
@@ -164,7 +159,7 @@ pub fn save_or_update_history_item(
         file_path: file_path.to_string_lossy().to_string(),
         thumbnail_data_url,
         has_annotations: annotations_json.is_some(),
-        operation_group: metadata::extract_text_chunk(&final_bytes, crate::recording_metadata::GROUP_KEY).unwrap_or(None),
+        operation_group: None,
         is_cropped,
     })
 }
@@ -278,7 +273,7 @@ pub fn list_history() -> Result<Vec<HistoryItem>, HistoryError> {
             file_path: path.to_string_lossy().to_string(),
             thumbnail_data_url,
             has_annotations: header_info.has_annotations,
-            operation_group: metadata::extract_text_chunk(&bytes, crate::recording_metadata::GROUP_KEY).unwrap_or(None),
+            operation_group: None,
             is_cropped,
         });
     }

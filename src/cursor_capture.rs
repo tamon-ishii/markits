@@ -1,35 +1,3 @@
-/// Current pointer in desktop coordinates, if it lies inside the capture target.
-pub fn pointer_in_bounds(
-    window: &crate::window_capture::WindowInfo,
-) -> Result<Option<crate::recording::RecordedPointer>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
-        let mut p = POINT { x: 0, y: 0 };
-        if unsafe { GetCursorPos(&mut p) } == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        if p.x < window.x
-            || p.y < window.y
-            || p.x as f64 >= window.x as f64 + window.width as f64
-            || p.y as f64 >= window.y as f64 + window.height as f64
-        {
-            return Ok(None);
-        }
-        Ok(Some(crate::recording::RecordedPointer {
-            x: p.x as f64,
-            y: p.y as f64,
-            target: None,
-            target_offset: None,
-        }))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window;
-        Ok(None)
-    }
-}
-
 #[cfg(target_os = "windows")]
 pub mod windows {
     use std::{

@@ -74,8 +74,22 @@
             <span id="ui-exploration-depth-status" role="status" aria-live="polite"></span>
           </div>
           <div class="capture-shortcut-settings">
-            <label for="capture-shortcut">撮影ショートカット</label>
-            <input id="capture-shortcut" aria-label="撮影ショートカット" placeholder="Control+Shift+E" /><button type="button" id="capture-shortcut-apply">保存</button>
+            <label class="autostart-toggle">
+              <input id="autostart-enabled" type="checkbox" disabled />
+              <span>PC起動時にトレイへ常駐する</span>
+            </label>
+            <span id="autostart-help" class="settings-help">オフにすると自動起動の登録をすぐ解除します。</span>
+            <span id="autostart-status" role="status" aria-live="polite"></span>
+          </div>
+          <div class="capture-shortcut-settings">
+            <label class="autostart-toggle">
+              <input id="printscreen-enabled" type="checkbox" disabled />
+              <span>PrintScreen キーで撮影する</span>
+            </label>
+            <label for="capture-shortcut">その他のショートカット</label>
+            <div class="shortcut-input-row">
+              <input id="capture-shortcut" aria-label="撮影ショートカット" placeholder="Control+Shift+E" /><button type="button" id="capture-shortcut-apply">保存</button>
+            </div>
             <span id="capture-shortcut-status" role="status" aria-live="polite"></span>
           </div>
           </div>

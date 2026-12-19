@@ -61,7 +61,7 @@ pub fn render(json: &str, source: &[u8], margin: Option<u32>, editable: bool) ->
         metadata::MARKITS_SOURCE_KEYWORD,
         &data_url(&background),
     )?;
-    Ok(crate::recording_metadata::copy_metadata(&png, source)?)
+    Ok(png)
 }
 
 pub fn translate_scene(json: &str, dx: f64, dy: f64) -> Result<serde_json::Value> {

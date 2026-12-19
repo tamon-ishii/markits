@@ -15,9 +15,9 @@ const KEYS: &[&str] = &[
     metadata::MARKITS_SOURCE_KEYWORD,
     metadata::MARKITS_CAPTURE_TARGET_KEYWORD,
     "markits:base_image",
-    crate::recording_metadata::OPERATIONS_KEY,
-    crate::recording_metadata::GROUP_KEY,
-    crate::recording_metadata::RECIPE_KEY,
+    "markits:operations",
+    "markits:operation_group",
+    "markits:capture_recipe",
 ];
 
 #[derive(Serialize, Deserialize)]
