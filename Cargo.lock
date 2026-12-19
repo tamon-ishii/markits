@@ -3064,7 +3064,7 @@ dependencies = [
 
 [[package]]
 name = "markits"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "arboard",
  "ashpd",
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "markits-desktop"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
